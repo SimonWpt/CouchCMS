@@ -19,8 +19,6 @@ class KReCaptchaForm extends KUserDefinedFormField{
     }
 
     function validate(){
-        if( $this->k_inactive ) return true;
-
         if( empty($_REQUEST['g-recaptcha-response']) ){
             $this->err_msg = 'reCAPTCHA is incomplete'; // TODO: localize string
             return false;
@@ -54,7 +52,6 @@ class KReCaptchaForm extends KUserDefinedFormField{
             }
 
             $response = curl_exec( $ch );
-            curl_close( $ch );
         }
         else{
             $peer_key = version_compare( PHP_VERSION, '5.6.0', '<' ) ? 'CN_name' : 'peer_name';

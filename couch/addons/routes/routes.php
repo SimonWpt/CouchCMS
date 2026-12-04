@@ -286,7 +286,7 @@
                                         <cms:embed '$filter' $args />
                                     </cms:capture>
 
-                                    <cms:php>global \$CTX; \$CTX->set( 'rs', trim(\$CTX->get('rs')) ); </cms:php>
+                                    <cms:set rs=\"<cms:trim><cms:show rs /></cms:trim>\" />
 
                                     <cms:if rs >
                                         <cms:abort rs '$is_404' />

@@ -1,0 +1,449 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CouchCMS\Storage\Sqlite;
+
+use CouchCMS\Domain\PageRecord;
+use CouchCMS\Domain\PageStatus;
+use CouchCMS\Domain\TemplateSchema;
+use InvalidArgumentException;
+use NoDiscard;
+use PDO;
+
+final readonly class SqliteIndexRepository
+{
+    public function __construct(
+        private SqliteConnection $connection,
+    ) {}
+
+    public function nextPageId(): int
+    {
+        $pdo = $this->connection->pdo();
+        $stmt = $pdo->query('SELECT COALESCE(MAX(id), 0) + 1 FROM pages_index');
+        $val = $stmt !== false ? $stmt->fetchColumn() : false;
+
+        return is_numeric($val) ? (int) $val : 1;
+    }
+
+    public function upsertSchemaMeta(TemplateSchema $schema, string $schemaHash): void
+    {
+        $this->connection->transaction(static function (PDO $pdo) use ($schema, $schemaHash): void {
+            $stmt = $pdo->prepare(<<<'SQL'
+                INSERT INTO templates_meta (
+                    name, title, description, clonable, commentable, dynamic_folders,
+                    nested_pages, gallery, has_globals, hidden, access_level, sort_order, schema_hash
+                ) VALUES (
+                    :name, :title, :description, :clonable, :commentable, :dynamic_folders,
+                    :nested_pages, :gallery, :has_globals, :hidden, :access_level, :sort_order, :schema_hash
+                )
+                ON CONFLICT(name) DO UPDATE SET
+                    title = excluded.title,
+                    description = excluded.description,
+                    clonable = excluded.clonable,
+                    commentable = excluded.commentable,
+                    dynamic_folders = excluded.dynamic_folders,
+                    nested_pages = excluded.nested_pages,
+                    gallery = excluded.gallery,
+                    has_globals = excluded.has_globals,
+                    hidden = excluded.hidden,
+                    access_level = excluded.access_level,
+                    sort_order = excluded.sort_order,
+                    schema_hash = excluded.schema_hash
+            SQL);
+
+            $stmt->execute([
+                ':name' => $schema->name,
+                ':title' => $schema->title,
+                ':description' => $schema->description,
+                ':clonable' => $schema->clonable ? 1 : 0,
+                ':commentable' => $schema->commentable ? 1 : 0,
+                ':dynamic_folders' => $schema->dynamicFolders ? 1 : 0,
+                ':nested_pages' => $schema->nestedPages ? 1 : 0,
+                ':gallery' => $schema->gallery ? 1 : 0,
+                ':has_globals' => $schema->hasGlobals ? 1 : 0,
+                ':hidden' => $schema->hidden ? 1 : 0,
+                ':access_level' => $schema->accessLevel->value,
+                ':sort_order' => $schema->order,
+                ':schema_hash' => $schemaHash,
+            ]);
+        });
+    }
+
+    public function upsertPage(
+        PageRecord $page,
+        ?TemplateSchema $schema,
+        int $fileMtime,
+        string $fileHash,
+    ): void {
+        $this->connection->transaction(static function (PDO $pdo) use ($page, $schema, $fileMtime, $fileHash): void {
+            $stmt = $pdo->prepare(<<<'SQL'
+                INSERT INTO pages_index (
+                    id, template_name, slug, title, status, access_level, folder_path,
+                    parent_id, is_master, publish_date, modification_date,
+                    comments_count, comments_open, file_mtime, file_hash
+                ) VALUES (
+                    :id, :template_name, :slug, :title, :status, :access_level, :folder_path,
+                    :parent_id, :is_master, :publish_date, :modification_date,
+                    :comments_count, :comments_open, :file_mtime, :file_hash
+                )
+                ON CONFLICT(id) DO UPDATE SET
+                    template_name = excluded.template_name,
+                    slug = excluded.slug,
+                    title = excluded.title,
+                    status = excluded.status,
+                    access_level = excluded.access_level,
+                    folder_path = excluded.folder_path,
+                    parent_id = excluded.parent_id,
+                    is_master = excluded.is_master,
+                    publish_date = excluded.publish_date,
+                    modification_date = excluded.modification_date,
+                    comments_count = excluded.comments_count,
+                    comments_open = excluded.comments_open,
+                    file_mtime = excluded.file_mtime,
+                    file_hash = excluded.file_hash
+            SQL);
+
+            $stmt->execute([
+                ':id' => $page->id,
+                ':template_name' => $page->templateName,
+                ':slug' => $page->slug,
+                ':title' => $page->title,
+                ':status' => $page->status->value,
+                ':access_level' => $page->accessLevel->value,
+                ':folder_path' => $page->folderPath,
+                ':parent_id' => $page->parentId,
+                ':is_master' => $page->isMaster ? 1 : 0,
+                ':publish_date' => $page->publishDate,
+                ':modification_date' => $page->modificationDate,
+                ':comments_count' => $page->commentsCount,
+                ':comments_open' => $page->commentsOpen ? 1 : 0,
+                ':file_mtime' => $fileMtime,
+                ':file_hash' => $fileHash,
+            ]);
+
+            $pdo->prepare('DELETE FROM field_index_text WHERE page_id = :pid')->execute([':pid' => $page->id]);
+            $pdo->prepare('DELETE FROM field_index_numeric WHERE page_id = :pid')->execute([':pid' => $page->id]);
+            $pdo->prepare('DELETE FROM pages_fts WHERE page_id = :pid')->execute([':pid' => $page->id]);
+
+            $textStmt = $pdo->prepare('INSERT INTO field_index_text (page_id, field_name, field_value) VALUES (:pid, :fname, :fval)');
+            $numStmt = $pdo->prepare('INSERT INTO field_index_numeric (page_id, field_name, numeric_value) VALUES (:pid, :fname, :nval)');
+            $ftsTextChunks = [];
+
+            foreach ($page->fields as $fieldName => $rawValue) {
+                $strValue = is_scalar($rawValue)
+                    ? (string) $rawValue
+                    : json_encode($rawValue, JSON_THROW_ON_ERROR);
+
+                $def = $schema?->getField($fieldName);
+                $isNumeric = ($def instanceof \CouchCMS\Domain\FieldDefinition && in_array($def->searchType, ['integer', 'decimal'], true))
+                    || ($def?->type->isNumericSearchable() ?? false);
+
+                if ($isNumeric && is_numeric($strValue)) {
+                    $numStmt->execute([
+                        ':pid' => $page->id,
+                        ':fname' => $fieldName,
+                        ':nval' => (float) $strValue,
+                    ]);
+                } else {
+                    $plainText = trim(strip_tags($strValue));
+                    $textStmt->execute([
+                        ':pid' => $page->id,
+                        ':fname' => $fieldName,
+                        ':fval' => mb_substr($strValue, 0, 4096),
+                    ]);
+                    if ($plainText !== '') {
+                        $ftsTextChunks[] = $plainText;
+                    }
+                }
+            }
+
+            $ftsStmt = $pdo->prepare(<<<'SQL'
+                INSERT INTO pages_fts (page_id, template_name, title, slug, content)
+                VALUES (:pid, :tpl, :title, :slug, :content)
+            SQL);
+            $ftsStmt->execute([
+                ':pid' => $page->id,
+                ':tpl' => $page->templateName,
+                ':title' => $page->title,
+                ':slug' => $page->slug,
+                ':content' => implode("\n", $ftsTextChunks),
+            ]);
+        });
+    }
+
+    public function deletePageByKey(string $templateName, string $slug): void
+    {
+        $this->connection->transaction(static function (PDO $pdo) use ($templateName, $slug): void {
+            $find = $pdo->prepare('SELECT id FROM pages_index WHERE template_name = :tpl AND slug = :slug');
+            $find->execute([':tpl' => $templateName, ':slug' => $slug]);
+
+            $id = $find->fetchColumn();
+            if (is_numeric($id)) {
+                $pid = (int) $id;
+                $pdo->prepare('DELETE FROM pages_fts WHERE page_id = :pid')->execute([':pid' => $pid]);
+                $pdo->prepare('DELETE FROM pages_index WHERE id = :pid')->execute([':pid' => $pid]);
+            }
+        });
+    }
+
+    /**
+     * @return array<string, array{id: int, mtime: int, hash: string}>
+     */
+    #[NoDiscard]
+    public function findIndexedFingerprints(string $templateName): array
+    {
+        $pdo = $this->connection->pdo();
+        $stmt = $pdo->prepare('SELECT id, slug, file_mtime, file_hash FROM pages_index WHERE template_name = :tpl');
+        $stmt->execute([':tpl' => $templateName]);
+
+        $map = [];
+        while (($row = $stmt->fetch()) !== false) {
+            if (!is_array($row) || !is_string($row['slug'] ?? null)) {
+                continue;
+            }
+            $map[$row['slug']] = [
+                'id' => is_numeric($row['id'] ?? null) ? (int) $row['id'] : 0,
+                'mtime' => is_numeric($row['file_mtime'] ?? null) ? (int) $row['file_mtime'] : 0,
+                'hash' => is_string($row['file_hash'] ?? null) ? $row['file_hash'] : '',
+            ];
+        }
+
+        return $map;
+    }
+
+    /**
+     * Queries indexed pages while unconditionally enforcing access_level <= $viewerAccessLevel.
+     *
+     * @param list<array{field: string, op: string, value: string|int|float, numeric?: bool}> $fieldFilters
+     * @return array{rows: list<array<string, mixed>>, total: int}
+     */
+    #[NoDiscard]
+    public function queryPages(
+        string $templateName,
+        int $viewerAccessLevel,
+        ?string $folderPath = null,
+        array $fieldFilters = [],
+        string $orderBy = 'publish_date',
+        string $orderDir = 'DESC',
+        int $limit = 50,
+        int $offset = 0,
+        bool $includeDrafts = false,
+    ): array {
+        $pdo = $this->connection->pdo();
+        $where = ['p.template_name = :tpl', 'p.access_level <= :viewer_level'];
+        $params = [
+            ':tpl' => $templateName,
+            ':viewer_level' => $viewerAccessLevel,
+        ];
+
+        if (!$includeDrafts) {
+            $where[] = 'p.status = :status';
+            $params[':status'] = PageStatus::Published->value;
+        }
+
+        if ($folderPath !== null && $folderPath !== '') {
+            $where[] = 'p.folder_path = :folder';
+            $params[':folder'] = $folderPath;
+        }
+
+        $joins = [];
+        foreach ($fieldFilters as $idx => $filter) {
+            $alias = 'f' . $idx;
+            $fnameKey = ':fn_' . $idx;
+            $fvalKey = ':fv_' . $idx;
+            $op = match ($filter['op']) {
+                '=', '==' => '=',
+                '!=', '<>' => '!=',
+                '<' => '<',
+                '<=' => '<=',
+                '>' => '>',
+                '>=' => '>=',
+                'like' => 'LIKE',
+                default => throw new InvalidArgumentException('Unsupported filter operator: ' . $filter['op']),
+            };
+
+            if ($filter['numeric'] ?? false) {
+                $joins[] = "INNER JOIN field_index_numeric {$alias} ON {$alias}.page_id = p.id AND {$alias}.field_name = {$fnameKey}";
+                $where[] = "{$alias}.numeric_value {$op} {$fvalKey}";
+                $params[$fnameKey] = $filter['field'];
+                $params[$fvalKey] = (float) $filter['value'];
+            } else {
+                $joins[] = "INNER JOIN field_index_text {$alias} ON {$alias}.page_id = p.id AND {$alias}.field_name = {$fnameKey}";
+                $where[] = "{$alias}.field_value {$op} {$fvalKey}";
+                $params[$fnameKey] = $filter['field'];
+                $params[$fvalKey] = (string) $filter['value'];
+            }
+        }
+
+        $joinSql = implode(' ', $joins);
+        $whereSql = implode(' AND ', $where);
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM pages_index p {$joinSql} WHERE {$whereSql}");
+        $countStmt->execute($params);
+
+        $total = (int) $countStmt->fetchColumn();
+
+        $direction = strtoupper($orderDir) === 'ASC' ? 'ASC' : 'DESC';
+        $orderSql = match ($orderBy) {
+            'title' => "p.title {$direction}",
+            'slug' => "p.slug {$direction}",
+            'id' => "p.id {$direction}",
+            'modification_date' => "p.modification_date {$direction}",
+            'comments_count' => "p.comments_count {$direction}",
+            default => "p.publish_date {$direction}, p.id {$direction}",
+        };
+
+        $safeLimit = max(1, min(1000, $limit));
+        $safeOffset = max(0, $offset);
+
+        $dataStmt = $pdo->prepare("SELECT p.* FROM pages_index p {$joinSql} WHERE {$whereSql} ORDER BY {$orderSql} LIMIT {$safeLimit} OFFSET {$safeOffset}");
+        $dataStmt->execute($params);
+
+        /** @var list<array<string, mixed>> $rows */
+        $rows = [];
+        while (($row = $dataStmt->fetch()) !== false) {
+            if (is_array($row)) {
+                $rows[] = $row;
+            }
+        }
+
+        return [
+            'rows' => $rows,
+            'total' => $total,
+        ];
+    }
+
+    /**
+     * Full-text search via SQLite FTS5 enforcing template scope and viewer access_level.
+     *
+     * @return list<array<string, mixed>>
+     */
+    #[NoDiscard]
+    public function searchPages(
+        string $rawQuery,
+        ?string $templateName,
+        int $viewerAccessLevel,
+        int $limit = 20,
+        int $offset = 0,
+    ): array {
+        $matchQuery = $this->sanitizeFtsQuery($rawQuery);
+        if ($matchQuery === '') {
+            return [];
+        }
+
+        $pdo = $this->connection->pdo();
+        $where = ['pages_fts MATCH :q', 'p.status = :status', 'p.access_level <= :viewer_level'];
+        $params = [
+            ':q' => $matchQuery,
+            ':status' => PageStatus::Published->value,
+            ':viewer_level' => $viewerAccessLevel,
+        ];
+
+        if ($templateName !== null && $templateName !== '') {
+            $where[] = 'p.template_name = :tpl';
+            $params[':tpl'] = $templateName;
+        }
+
+        $safeLimit = max(1, min(500, $limit));
+        $safeOffset = max(0, $offset);
+        $whereSql = implode(' AND ', $where);
+
+        $sql = <<<SQL
+            SELECT p.*, bm25(pages_fts) AS rank_score, snippet(pages_fts, 4, '<mark>', '</mark>', '...', 24) AS snippet
+            FROM pages_fts
+            INNER JOIN pages_index p ON p.id = pages_fts.page_id
+            WHERE {$whereSql}
+            ORDER BY rank_score ASC
+            LIMIT {$safeLimit} OFFSET {$safeOffset}
+        SQL;
+
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+
+        /** @var list<array<string, mixed>> $rows */
+        $rows = [];
+        while (($row = $stmt->fetch()) !== false) {
+            if (is_array($row)) {
+                $rows[] = $row;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Safe parameterized aggregation backing <cms:aggregate> without raw SQL.
+     */
+    #[NoDiscard]
+    public function aggregate(
+        string $op,
+        string $templateName,
+        ?string $fieldName,
+        int $viewerAccessLevel,
+    ): float|int {
+        $normalizedOp = strtolower(trim($op));
+        $sqlFunc = match ($normalizedOp) {
+            'count' => 'COUNT',
+            'sum' => 'SUM',
+            'avg' => 'AVG',
+            'min' => 'MIN',
+            'max' => 'MAX',
+            default => throw new InvalidArgumentException('Unsupported aggregate operation: ' . $op),
+        };
+
+        $pdo = $this->connection->pdo();
+        $params = [
+            ':tpl' => $templateName,
+            ':status' => PageStatus::Published->value,
+            ':viewer_level' => $viewerAccessLevel,
+        ];
+
+        if ($sqlFunc === 'COUNT' && ($fieldName === null || $fieldName === '')) {
+            $stmt = $pdo->prepare(<<<'SQL'
+                SELECT COUNT(*)
+                FROM pages_index p
+                WHERE p.template_name = :tpl AND p.status = :status AND p.access_level <= :viewer_level
+            SQL);
+            $stmt->execute($params);
+            $val = $stmt->fetchColumn();
+
+            return is_numeric($val) ? (int) $val : 0;
+        }
+
+        if ($fieldName === null || $fieldName === '') {
+            throw new InvalidArgumentException('Field name is required for numeric aggregate operation.');
+        }
+
+        $params[':fname'] = $fieldName;
+        $stmt = $pdo->prepare(<<<SQL
+            SELECT {$sqlFunc}(n.numeric_value)
+            FROM field_index_numeric n
+            INNER JOIN pages_index p ON p.id = n.page_id
+            WHERE p.template_name = :tpl AND p.status = :status AND p.access_level <= :viewer_level AND n.field_name = :fname
+        SQL);
+        $stmt->execute($params);
+
+        $val = $stmt->fetchColumn();
+
+        if (!is_numeric($val)) {
+            return $sqlFunc === 'COUNT' ? 0 : 0.0;
+        }
+
+        return $sqlFunc === 'COUNT' ? (int) $val : (float) $val;
+    }
+
+    private function sanitizeFtsQuery(string $rawQuery): string
+    {
+        $terms = preg_split('/\s+/', trim($rawQuery)) ?: [];
+        $safe = [];
+        foreach ($terms as $term) {
+            $cleaned = preg_replace('/[^\p{L}\p{N}_-]+/u', '', $term);
+            if (is_string($cleaned) && $cleaned !== '') {
+                $safe[] = '"' . $cleaned . '"*';
+            }
+        }
+
+        return implode(' ', $safe);
+    }
+}

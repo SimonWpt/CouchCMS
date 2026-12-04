@@ -34,6 +34,7 @@
                         <button class="btn btn-primary" tabindex="3" type="submit"><cms:show_icon 'account-login' /><cms:localize 'login' /></button>
                     </div>
 
+                    <input type="hidden" name="nonce" value="<cms:create_nonce 'login' />" />
                     <input type="hidden" name="k_cookie_test" value="1" />
                     <input type="hidden" name="k_login" value="1" />
                 </form>

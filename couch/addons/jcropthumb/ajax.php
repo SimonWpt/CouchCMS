@@ -87,8 +87,8 @@
             // save to disk
             save_image( $mime_type, $canvas, $thumbnail, $t_quality );
 
-            // remove image from memory
-            imagedestroy( $canvas );
+            // release GdImage reference
+            unset( $canvas );
 
             // Job done. Exit.
             die( 'OK:'.$thumbnail_url );

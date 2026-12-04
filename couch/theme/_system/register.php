@@ -69,6 +69,7 @@
         $FUNCS->register_render( 'simple',                  array('template_path'=>K_SYSTEM_THEME_DIR, 'template_ctx_setter'=>'_render_simple') );
         $FUNCS->register_render( 'login',                   array('template_path'=>K_SYSTEM_THEME_DIR, 'template_ctx_setter'=>'_render_login') );
         $FUNCS->register_render( 'forgot_password',         array('template_path'=>K_SYSTEM_THEME_DIR, 'template_ctx_setter'=>'_render_forgot_password') );
+        $FUNCS->register_render( 'reset_password',          array('template_path'=>K_SYSTEM_THEME_DIR, 'template_ctx_setter'=>'_render_reset_password') );
         $FUNCS->register_render( 'insufficient_privileges', array('template_path'=>K_SYSTEM_THEME_DIR) );
         $FUNCS->register_render( 'site_offline',            array('template_path'=>K_SYSTEM_THEME_DIR) );
         // nested-pages specific elements
@@ -124,7 +125,7 @@
                 $default_routes['edit_view'] = array(
                     'path'=>'edit/{:nonce}/{:id}',
                     'constraints'=>array(
-                        'nonce'=>'([a-fA-F0-9]{32})',
+                        'nonce'=>'([a-fA-F0-9]{64})',
                         'id'=>'(([1-9]\d*)?)',
                     ),
                     'include_file'=>K_COUCH_DIR.'edit-pages.php',
@@ -137,7 +138,7 @@
                 $default_routes['create_view'] = array(
                     'path'=>'create/{:nonce}',
                     'constraints'=>array(
-                        'nonce'=>'([a-fA-F0-9]{32})',
+                        'nonce'=>'([a-fA-F0-9]{64})',
                     ),
                     'include_file'=>K_COUCH_DIR.'edit-pages.php',
                     'filters'=>'KPagesAdmin::resolve_page=create | KPagesAdmin::set_related_fields=create',
@@ -160,7 +161,7 @@
                     $default_routes['folder_edit_view'] = array(
                         'path'=>'edit_folder/{:nonce}/{:fid}',
                         'constraints'=>array(
-                            'nonce'=>'([a-fA-F0-9]{32})',
+                            'nonce'=>'([a-fA-F0-9]{64})',
                             'fid'=>'(([1-9]\d*)?)',
                         ),
                         'include_file'=>K_COUCH_DIR.'edit-folders.php',
@@ -173,7 +174,7 @@
                     $default_routes['folder_create_view'] = array(
                         'path'=>'create_folder/{:nonce}',
                         'constraints'=>array(
-                            'nonce'=>'([a-fA-F0-9]{32})',
+                            'nonce'=>'([a-fA-F0-9]{64})',
                         ),
                         'include_file'=>K_COUCH_DIR.'edit-folders.php',
                         'filters'=>'KPagesAdmin::resolve_page=edit | KFoldersAdmin::set_ctx | KFoldersAdmin::resolve_folder=create',
@@ -208,7 +209,7 @@
         $default_routes['edit_view'] = array(
             'path'=>'edit/{:nonce}/{:tpl_id}/{:id}',
             'constraints'=>array(
-                'nonce'=>'([a-fA-F0-9]{32})',
+                'nonce'=>'([a-fA-F0-9]{64})',
                 'tpl_id'=>'(([1-9]\d*)?)',
                 'id'=>'(([1-9]\d*)?)',
             ),
@@ -237,7 +238,7 @@
         $default_routes['edit_view'] = array(
             'path'=>'edit/{:nonce}/{:id}',
             'constraints'=>array(
-                'nonce'=>'([a-fA-F0-9]{32})',
+                'nonce'=>'([a-fA-F0-9]{64})',
                 'id'=>'(([1-9]\d*)?)',
             ),
             'include_file'=>K_COUCH_DIR.'edit-users.php',
@@ -250,7 +251,7 @@
         $default_routes['create_view'] = array(
             'path'=>'create/{:nonce}',
             'constraints'=>array(
-                'nonce'=>'([a-fA-F0-9]{32})',
+                'nonce'=>'([a-fA-F0-9]{64})',
             ),
             'include_file'=>K_COUCH_DIR.'edit-users.php',
             'filters'=>'KUsersAdmin::resolve_user=create',
@@ -277,7 +278,7 @@
         $default_routes['edit_view'] = array(
             'path'=>'edit/{:nonce}/{:id}',
             'constraints'=>array(
-                'nonce'=>'([a-fA-F0-9]{32})',
+                'nonce'=>'([a-fA-F0-9]{64})',
                 'id'=>'(([1-9]\d*)?)',
             ),
             'include_file'=>K_COUCH_DIR.'edit-comments.php',
@@ -299,6 +300,7 @@
         global $FUNCS, $DB, $AUTH;
 
         // 'pages' module -
+        $show_comments_link = 0;
         $FUNCS->register_admin_menuitem(
             array(
                 'name'=>'_templates_',
@@ -679,7 +681,7 @@
 
         $page_ids = '';
         $msg = 'Search&hellip;';
-        $query = strip_tags( trim($_GET['s']) );
+        $query = strip_tags( trim((string)($_GET['s'] ?? '')) );
 
         if( $query ){
             $code = "<cms:search masterpage='".$PAGE->tpl_name."' ids_only='1' show_future_entries='1' show_unpublished='1' qs_param='<' />"; // the dummy 'qs_param' will effectively make the cms:search tag ignore pagination
@@ -698,7 +700,7 @@
 
         $fields = &$FUNCS->get_admin_list_fields();
 
-        $orderby = trim($_GET['orderby']);
+        $orderby = trim((string)($_GET['orderby'] ?? ''));
         if( strlen($orderby) ){
             $sortable = array();
             foreach( $fields as $field ){
@@ -709,7 +711,7 @@
         }
         if( $orderby=='' ) $orderby = $FUNCS->admin_list_default_sort['orderby'];
 
-        $order = strtolower( trim($_GET['order']) );
+        $order = strtolower( trim((string)($_GET['order'] ?? '')) );
         if( strlen($order) ){
             if( $order!='desc' && $order!='asc' ) $order = '';
         }
@@ -904,7 +906,7 @@
         $field_type = $CTX->get( 'k_field_type' );
 
         static $done = array();
-        if( !$done[$field_type] ){
+        if( empty($done[$field_type]) ){
             $CTX->set( 'k_add_js_for_field_'.$field_type, '1' );
             $done[$field_type]=1;
 
@@ -1022,6 +1024,30 @@
         $CTX->set( 'k_show_form', !$msgonly );
     }
 
+    function _render_reset_password( $token_data, $target_user=array(), $err_msg='' ){
+        global $FUNCS, $CTX, $AUTH;
+
+        $minLen = defined('K_MIN_PASSWORD_LEN') ? max(8, (int)K_MIN_PASSWORD_LEN) : 8;
+        $targetName = htmlspecialchars( (string)($target_user['name'] ?? ''), ENT_QUOTES, K_CHARSET );
+        $heading = htmlspecialchars( $FUNCS->t('new_password'), ENT_QUOTES, K_CHARSET );
+        if( $targetName !== '' ){
+            $heading .= ' &mdash; ' . $targetName;
+        }
+
+        $notice = '';
+        if( $AUTH->user->id != -1 && $targetName !== '' && $AUTH->user->name !== ($target_user['name'] ?? '') ){
+            $currentName = htmlspecialchars( (string)$AUTH->user->name, ENT_QUOTES, K_CHARSET );
+            $notice = 'Currently logged in as <strong>' . $currentName . '</strong>. Updating password for <strong>' . $targetName . '</strong>.';
+        }
+
+        $CTX->set( 'k_reset_heading', $heading );
+        $CTX->set( 'k_reset_notice', $notice );
+        $CTX->set( 'k_reset_token', htmlspecialchars((string)$token_data, ENT_QUOTES, K_CHARSET) );
+        $CTX->set( 'k_min_password_len', (string)$minLen );
+        $CTX->set( 'k_show_error', $err_msg !== '' ? 1 : 0 );
+        $CTX->set( 'k_error_msg', htmlspecialchars((string)$err_msg, ENT_QUOTES, K_CHARSET) );
+    }
+
     function _render_main( $content='', $simple='0' ){
         global $CTX;
 
@@ -1059,27 +1085,30 @@
     function _render_title(){
         global $CTX, $FUNCS;
 
-        $title = $FUNCS->admin_title;
-        $CTX->set( 'k_title_text', $title['text'] );
-        $CTX->set( 'k_title_link', $title['link'] );
-        $CTX->set( 'k_title_icon', $title['icon'] );
+        $title = is_array($FUNCS->admin_title) ? $FUNCS->admin_title : array();
+        $CTX->set( 'k_title_text', $title['text'] ?? '' );
+        $CTX->set( 'k_title_link', $title['link'] ?? '' );
+        $CTX->set( 'k_title_icon', $title['icon'] ?? '' );
     }
 
     function _render_subtitle(){
         global $CTX, $FUNCS;
 
-        $subtitle = $FUNCS->admin_subtitle;
-        $CTX->set( 'k_subtitle_text', $subtitle['text'] );
-        $CTX->set( 'k_subtitle_icon', $subtitle['icon'] );
+        $subtitle = is_array($FUNCS->admin_subtitle) ? $FUNCS->admin_subtitle : array();
+        $CTX->set( 'k_subtitle_text', $subtitle['text'] ?? '' );
+        $CTX->set( 'k_subtitle_icon', $subtitle['icon'] ?? '' );
     }
 
     function _render_menu_ul( &$item, &$config ){
         global $CTX;
 
         $level = $CTX->get('k_level', 1);
+        $class = '';
+        $id = '';
+        $html = '';
         if( $level==0 ){
-            if( $config['menu_class'] ) $class .= $config['menu_class'] . ' ';
-            if( $config['menu_id'] ) $id = 'id="' . $config['menu_id'] . '" ';
+            if( !empty($config['menu_class']) ) $class .= $config['menu_class'] . ' ';
+            if( !empty($config['menu_id']) ) $id = 'id="' . $config['menu_id'] . '" ';
         }
         $class .= 'level-' . $level;
         $html .= '<'.$config['list_type'].' ' . $id .'class="'.$class.'">';
@@ -1117,9 +1146,7 @@
     function _render_icon( $name ){
         global $FUNCS;
 
-        $html .= '<svg class="i"><use xlink:href="'.K_SYSTEM_THEME_URL.'assets/open-iconic.svg#'.$FUNCS->ti($name).'"></use></svg>';
-
-        return $html;
+        return '<svg class="i"><use xlink:href="'.K_SYSTEM_THEME_URL.'assets/open-iconic.svg#'.$FUNCS->ti($name).'"></use></svg>';
     }
 
     function _render_alert( $heading='', $content='', $type='', $center='' ){
@@ -1167,6 +1194,7 @@
         global $CTX, $FUNCS;
 
         $page_title = $CTX->get( 'k_page_title' );
+        $page_class = '';
         //$page_date = $CTX->get( 'k_page_date' );
         //if( $page_date=='0000-00-00 00:00:00' ) $page_class = ' class="unpublished"';
 
@@ -1195,6 +1223,8 @@
         $link = $CTX->get( 'k_update_link' );
         $can_update = $CTX->get( 'k_can_update' );
 
+        $page_class = '';
+        $pad = '';
         if( $page_date=='0000-00-00 00:00:00' ) $page_class = ' class="unpublished"';
         $count = $FUNCS->is_non_zero_natural( $count ) ? intval( $count ) : 60;
         $len_pad = 0;
@@ -1262,6 +1292,7 @@
 
         $count_drafts = $CTX->get( 'k_count_drafts' );
         $comments_count = $CTX->get( 'k_comments_count' );
+        $html = '';
 
         if( $count_drafts ){
             $a_title = ( $count_drafts > 1 ) ? ' '.$FUNCS->t('drafts') : ' '.$FUNCS->t('draft');

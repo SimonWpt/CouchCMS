@@ -41,13 +41,15 @@
     if ( !defined('K_COUCH_DIR') ) define( 'K_COUCH_DIR', str_replace( '\\', '/', dirname(realpath(__FILE__) ).'/') );
 
     require_once( K_COUCH_DIR.'header.php' );
+    \CouchCMS\Security\SecurityHeaders::emitAdminNoCache();
     header( 'Content-Type: text/html; charset='.K_CHARSET );
 
     $AUTH->check_access( K_ACCESS_LEVEL_ADMIN, 1 );
 
-    if( ($_GET['o'] == 'gallery') ){
+    if( (($_GET['o'] ?? '') == 'gallery') ){
         require( K_COUCH_DIR. 'includes/plupload/upload.php' );
     }
     else{
+        $FUNCS->validate_nonce( 'file_uploader' );
         require( K_COUCH_DIR. 'includes/fileuploader/connector.php' );
     }

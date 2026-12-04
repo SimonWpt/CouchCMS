@@ -200,7 +200,7 @@
             $default_routes['edit_globals'] = array(
                 'path'=>'edit_globals/{:nonce}/',
                 'constraints'=>array(
-                    'nonce'=>'([a-fA-F0-9]{32})',
+                    'nonce'=>'([a-fA-F0-9]{64})',
                 ),
                 'include_file'=>K_COUCH_DIR.'addons/mosaic/globals/edit-globals.php',
                 'filters'=>'KEditGlobals::resolve_page=edit',

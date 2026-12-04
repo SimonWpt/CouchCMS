@@ -94,7 +94,6 @@
         var $route_content_type = 'text/html';
 
         var $_ed;
-        var $json = null;
 
         function __construct(){
             define( '_64e3',  (64.0 * 64.0 * 64.0) );
@@ -143,8 +142,9 @@
 
             // Next the named variables
             foreach( $from as $param ){
-                if( array_key_exists($param['lhs'], $into) ){
-                    $into[$param['lhs']] = $param['rhs'];
+                $lhs = (string)( $param['lhs'] ?? '' );
+                if( $lhs !== '' && array_key_exists($lhs, $into) ){
+                    $into[$lhs] = $param['rhs'];
                 }
             }
             return $into;
@@ -157,15 +157,15 @@
             $params = array();
             foreach( $attributes as $attr ){
                 $param = array();
-                $param['lhs'] = $attr['name'];
-                $param['op'] = $attr['op'];
+                $param['lhs'] = $attr['name'] ?? '';
+                $param['op'] = $attr['op'] ?? '';
                 switch( $attr['value_type'] ){
                     case K_VAL_TYPE_LITERAL:
                         $param['rhs'] = $attr['value'];
                         break;
                     case K_VAL_TYPE_VARIABLE:
                         $val = $CTX->get( $attr['value'] );
-                        $param['rhs'] = ( !is_array($val) ) ? trim( $val ) : $val;
+                        $param['rhs'] = ( !is_array($val) ) ? trim( (string)$val ) : $val;
                         break;
                     case K_VAL_TYPE_SPECIAL:
                         $param['rhs'] = trim( $attr['value']->get_HTML() );
@@ -179,37 +179,13 @@
 
         function resolve_condition( $attributes ){
             global $CTX;
-            $equivalent_ops = array("lt"=>"<", "gt"=>">", "le"=>"<=", "ge"=>">=", "="=>"==", "eq"=>"==", "ne"=>"!=");
-            $known_ops = array( '<', '>', '<=', '>=', '==', '!=', '(', ')', '&&', '||');
 
-            $s="";
-            foreach( $attributes as $attr ){
-                if( isset($attr['name']) ){
-                    $s .= "'" . $this->_addslashes($CTX->get( $attr['name'] )) . "'";
-                }
-                if( isset($attr['op']) ){
-                    $op = $attr['op'];
-                    //if( $op == '=' ){ die( "Did you mean to use '==' instead of '=' in IF tag?"); }
-
-                    if( isset($equivalent_ops[$op]) ) $op = $equivalent_ops[$op];
-                    if( !in_array($op, $known_ops) ) { die( "Unknown operator: " . $op); }
-                    $s .= ' ' . $op . ' ';
-                }
-                if( isset($attr['value']) ){
-                    switch( $attr['value_type'] ){
-                        case K_VAL_TYPE_LITERAL:
-                            $s .= "'" . $this->_addslashes( $attr['value'] ) . "'";
-                            break;
-                        case K_VAL_TYPE_VARIABLE:
-                            $s .= "'" . $this->_addslashes( $CTX->get($attr['value']) ) . "'";
-                            break;
-                        case K_VAL_TYPE_SPECIAL:
-                            $s .= "'" . $this->_addslashes( $attr['value']->get_HTML() ) . "'";
-                            break;
-                    }
-                }
-            }
-            return eval("return ".$s.";");
+            $evaluator = new \CouchCMS\Template\ExpressionEvaluator();
+            return $evaluator->evaluateConditionAttributes(
+                is_array($attributes) ? $attributes : array(),
+                static fn(string $name) => $CTX->get($name),
+                static fn($node) => is_object($node) && method_exists($node, 'get_HTML') ? $node->get_HTML() : ''
+            );
         }
 
         function _addslashes( $value ){
@@ -343,7 +319,7 @@
 
         function remove_accents( $title ){
             if ( !preg_match('/[\x80-\xff]/', $title) ) return $title; // All chars within ASCII range.
-            if( !$this->utf8_check($title) ) $title = utf8_encode($title); // If not utf8, perhaps ISO-8859-1
+            if( !$this->utf8_check($title) ) $title = mb_convert_encoding($title, 'UTF-8', 'ISO-8859-1'); // If not utf8, perhaps ISO-8859-1
             $title = preg_replace_callback( '/([\xC3\xC4\xC5])([\x80-\xEF])/', array($this, '_remove_accents'), $title );
             return $title;
         }
@@ -540,194 +516,11 @@
         }
 
         function unhtmlentities( $string, $charset ){
-
-            if( version_compare(phpversion(), '5.0.0', '>=') || (strtoupper($charset)!='UTF-8') ){
-                return html_entity_decode( $string, ENT_QUOTES, $charset );
-            }
-
-            return $this->html_entity_decode_utf8( $string );
+            return html_entity_decode( (string)$string, ENT_QUOTES | ENT_HTML5, $charset ?: 'UTF-8' );
         }
 
-        // Workaround to html_entity_decode not working with UTF-8 in PHP4.
-        // code from php.net, author: laurynas dot butkus at gmail dot com
         function html_entity_decode_utf8( $string ) {
-
-            // replace numeric entities
-            $string = @preg_replace( '~&#x0*([0-9a-f]+);~ei', 'KFuncs::code2utf(hexdec("\\1"))', $string );
-            $string = @preg_replace( '~&#0*([0-9]+);~e', 'KFuncs::code2utf(\\1)', $string );
-
-            // replace literal entities
-            if( !isset($this->trans_tbl) ){
-                $this->trans_tbl = array();
-
-            $arr_entities = get_html_translation_table(HTML_ENTITIES);
-            foreach( $arr_entities as $val=>$key ){
-                $this->trans_tbl[$key] = utf8_encode( $val );
-            }
-
-            // Augment the incomplete set returned by PHP4 with the left out HTML4 entities.
-            // http://en.wikipedia.org/wiki/List_of_XML_and_HTML_character_entity_references
-            $arr_HTML4_entities = array(
-                                $this->code2utf(338) => "&OElig;",
-                                $this->code2utf(339) => "&oelig;",
-                                $this->code2utf(352) => "&Scaron;",
-                                $this->code2utf(353) => "&scaron;",
-                                $this->code2utf(376) => "&Yuml;",
-                                $this->code2utf(402) => "&fnof;",
-                                $this->code2utf(710) => "&circ;",
-                                $this->code2utf(732) => "&tilde;",
-                                $this->code2utf(913) => "&Alpha;",
-                                $this->code2utf(914) => "&Beta;",
-                                $this->code2utf(915) => "&Gamma;",
-                                $this->code2utf(916) => "&Delta;",
-                                $this->code2utf(917) => "&Epsilon;",
-                                $this->code2utf(918) => "&Zeta;",
-                                $this->code2utf(919) => "&Eta;",
-                                $this->code2utf(920) => "&Theta;",
-                                $this->code2utf(921) => "&Iota;",
-                                $this->code2utf(922) => "&Kappa;",
-                                $this->code2utf(923) => "&Lambda;",
-                                $this->code2utf(924) => "&Mu;",
-                                $this->code2utf(925) => "&Nu;",
-                                $this->code2utf(926) => "&Xi;",
-                                $this->code2utf(927) => "&Omicron;",
-                                $this->code2utf(928) => "&Pi;",
-                                $this->code2utf(929) => "&Rho;",
-                                $this->code2utf(931) => "&Sigma;",
-                                $this->code2utf(932) => "&Tau;",
-                                $this->code2utf(933) => "&Upsilon;",
-                                $this->code2utf(934) => "&Phi;",
-                                $this->code2utf(935) => "&Chi;",
-                                $this->code2utf(936) => "&Psi;",
-                                $this->code2utf(937) => "&Omega;",
-                                $this->code2utf(945) => "&alpha;",
-                                $this->code2utf(946) => "&beta;",
-                                $this->code2utf(947) => "&gamma;",
-                                $this->code2utf(948) => "&delta;",
-                                $this->code2utf(949) => "&epsilon;",
-                                $this->code2utf(950) => "&zeta;",
-                                $this->code2utf(951) => "&eta;",
-                                $this->code2utf(952) => "&theta;",
-                                $this->code2utf(953) => "&iota;",
-                                $this->code2utf(954) => "&kappa;",
-                                $this->code2utf(955) => "&lambda;",
-                                $this->code2utf(956) => "&mu;",
-                                $this->code2utf(957) => "&nu;",
-                                $this->code2utf(958) => "&xi;",
-                                $this->code2utf(959) => "&omicron;",
-                                $this->code2utf(960) => "&pi;",
-                                $this->code2utf(961) => "&rho;",
-                                $this->code2utf(962) => "&sigmaf;",
-                                $this->code2utf(963) => "&sigma;",
-                                $this->code2utf(964) => "&tau;",
-                                $this->code2utf(965) => "&upsilon;",
-                                $this->code2utf(966) => "&phi;",
-                                $this->code2utf(967) => "&chi;",
-                                $this->code2utf(968) => "&psi;",
-                                $this->code2utf(969) => "&omega;",
-                                $this->code2utf(977) => "&thetasym;",
-                                $this->code2utf(978) => "&upsih;",
-                                $this->code2utf(982) => "&piv;",
-                                $this->code2utf(8194) => "&ensp;",
-                                $this->code2utf(8195) => "&emsp;",
-                                $this->code2utf(8201) => "&thinsp;",
-                                $this->code2utf(8204) => "&zwnj;",
-                                $this->code2utf(8205) => "&zwj;",
-                                $this->code2utf(8206) => "&lrm;",
-                                $this->code2utf(8207) => "&rlm;",
-                                $this->code2utf(8211) => "&ndash;",
-                                $this->code2utf(8212) => "&mdash;",
-                                $this->code2utf(8216) => "&lsquo;",
-                                $this->code2utf(8217) => "&rsquo;",
-                                $this->code2utf(8218) => "&sbquo;",
-                                $this->code2utf(8220) => "&ldquo;",
-                                $this->code2utf(8221) => "&rdquo;",
-                                $this->code2utf(8222) => "&bdquo;",
-                                $this->code2utf(8224) => "&dagger;",
-                                $this->code2utf(8225) => "&Dagger;",
-                                $this->code2utf(8226) => "&bull;",
-                                $this->code2utf(8230) => "&hellip;",
-                                $this->code2utf(8240) => "&permil;",
-                                $this->code2utf(8242) => "&prime;",
-                                $this->code2utf(8243) => "&Prime;",
-                                $this->code2utf(8249) => "&lsaquo;",
-                                $this->code2utf(8250) => "&rsaquo;",
-                                $this->code2utf(8254) => "&oline;",
-                                $this->code2utf(8260) => "&frasl;",
-                                $this->code2utf(8364) => "&euro;",
-                                $this->code2utf(8465) => "&image;",
-                                $this->code2utf(8472) => "&weierp;",
-                                $this->code2utf(8476) => "&real;",
-                                $this->code2utf(8482) => "&trade;",
-                                $this->code2utf(8501) => "&alefsym;",
-                                $this->code2utf(8592) => "&larr;",
-                                $this->code2utf(8593) => "&uarr;",
-                                $this->code2utf(8594) => "&rarr;",
-                                $this->code2utf(8595) => "&darr;",
-                                $this->code2utf(8596) => "&harr;",
-                                $this->code2utf(8629) => "&crarr;",
-                                $this->code2utf(8656) => "&lArr;",
-                                $this->code2utf(8657) => "&uArr;",
-                                $this->code2utf(8658) => "&rArr;",
-                                $this->code2utf(8659) => "&dArr;",
-                                $this->code2utf(8660) => "&hArr;",
-                                $this->code2utf(8704) => "&forall;",
-                                $this->code2utf(8706) => "&part;",
-                                $this->code2utf(8707) => "&exist;",
-                                $this->code2utf(8709) => "&empty;",
-                                $this->code2utf(8711) => "&nabla;",
-                                $this->code2utf(8712) => "&isin;",
-                                $this->code2utf(8713) => "&notin;",
-                                $this->code2utf(8715) => "&ni;",
-                                $this->code2utf(8719) => "&prod;",
-                                $this->code2utf(8721) => "&sum;",
-                                $this->code2utf(8722) => "&minus;",
-                                $this->code2utf(8727) => "&lowast;",
-                                $this->code2utf(8730) => "&radic;",
-                                $this->code2utf(8733) => "&prop;",
-                                $this->code2utf(8734) => "&infin;",
-                                $this->code2utf(8736) => "&ang;",
-                                $this->code2utf(8743) => "&and;",
-                                $this->code2utf(8744) => "&or;",
-                                $this->code2utf(8745) => "&cap;",
-                                $this->code2utf(8746) => "&cup;",
-                                $this->code2utf(8747) => "&int;",
-                                $this->code2utf(8756) => "&there4;",
-                                $this->code2utf(8764) => "&sim;",
-                                $this->code2utf(8773) => "&cong;",
-                                $this->code2utf(8776) => "&asymp;",
-                                $this->code2utf(8800) => "&ne;",
-                                $this->code2utf(8801) => "&equiv;",
-                                $this->code2utf(8804) => "&le;",
-                                $this->code2utf(8805) => "&ge;",
-                                $this->code2utf(8834) => "&sub;",
-                                $this->code2utf(8835) => "&sup;",
-                                $this->code2utf(8836) => "&nsub;",
-                                $this->code2utf(8838) => "&sube;",
-                                $this->code2utf(8839) => "&supe;",
-                                $this->code2utf(8853) => "&oplus;",
-                                $this->code2utf(8855) => "&otimes;",
-                                $this->code2utf(8869) => "&perp;",
-                                $this->code2utf(8901) => "&sdot;",
-                                $this->code2utf(8968) => "&lceil;",
-                                $this->code2utf(8969) => "&rceil;",
-                                $this->code2utf(8970) => "&lfloor;",
-                                $this->code2utf(8971) => "&rfloor;",
-                                $this->code2utf(9001) => "&lang;",
-                                $this->code2utf(9002) => "&rang;",
-                                $this->code2utf(9674) => "&loz;",
-                                $this->code2utf(9824) => "&spades;",
-                                $this->code2utf(9827) => "&clubs;",
-                                $this->code2utf(9829) => "&hearts;",
-                                $this->code2utf(9830) => "&diams;"
-                            );
-                foreach( $arr_HTML4_entities as $val=>$key ){
-                    $this->trans_tbl[$key] = $val;
-                }
-            }
-
-            $str = strtr( $string, $this->trans_tbl );
-            return strtr( $string, $this->trans_tbl );
+            return html_entity_decode( (string)$string, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
         }
 
         // Returns the utf string corresponding to the unicode value (from php.net, courtesy - romans@void.lv)
@@ -888,7 +681,7 @@
 
         // Differs from 'htmlspecialchars' in that it does not encode '&' of already encoded entities like &nbsp;
         function escape_HTML( $str ){
-            $str = preg_replace( "/&amp;(#[0-9]+|[a-z]+);/i", "&$1;", htmlspecialchars($str, ENT_QUOTES, K_CHARSET) );
+            $str = preg_replace( "/&amp;(#[0-9]+|[a-z]+);/i", "&$1;", htmlspecialchars((string)$str, ENT_QUOTES, K_CHARSET) );
 
             return $str;
         }
@@ -906,21 +699,16 @@
                     }
                 }
                 else{
-                    if( function_exists('utf8_decode') ){
-                        $strlen = strlen( utf8_decode($str_utf) );
+                    // adapted from Symfony Polyfill (https://github.com/symfony/polyfill)
+                    $ulen_mask = array( "\xC0" => 2, "\xD0" => 2, "\xE0" => 3, "\xF0" => 4 );
+                    $i = $j = 0;
+                    $len = strlen( $str_utf );
+                    while( $i < $len ){
+                        $u = $str_utf[$i] & "\xF0";
+                        $i += isset($ulen_mask[$u]) ? $ulen_mask[$u] : 1;
+                        ++$j;
                     }
-                    else{
-                        // adapted from Symfony Polyfill (https://github.com/symfony/polyfill)
-                        $ulen_mask = array( "\xC0" => 2, "\xD0" => 2, "\xE0" => 3, "\xF0" => 4 );
-                        $i = $j = 0;
-                        $len = strlen( $str_utf );
-                        while( $i < $len ){
-                            $u = $str_utf[$i] & "\xF0";
-                            $i += isset($ulen_mask[$u]) ? $ulen_mask[$u] : 1;
-                            ++$j;
-                        }
-                        $strlen = $j;
-                    }
+                    $strlen = $j;
 
                     if( $count < $strlen ){
                         $pattern = '#^(.{'.$count.'})#us';
@@ -1002,7 +790,8 @@
                 }
             }
             else{
-                $tree = new KFolder( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $tpl_name, new KError()/*dummy*/ );
+                $dummyErr = new KError();
+                $tree = new KFolder( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $tpl_name, $dummyErr/*dummy*/ );
                 $tree->set_sort( $orderbyfield, $order );
 
                 $cols = array( 'cf.*, count(cp.id) as count' );
@@ -1040,10 +829,13 @@
 
         // a variation of the get_folders_tree function above.
         function &get_nested_pages( $tpl_id, $tpl_name, $tpl_access_level, $orderbyfield='weightx', $order='asc', $force=0 ){
-            global $DB;
+            global $DB, $AUTH;
 
-            if( array_key_exists($tpl_id, $this->cached_nested_pages) && !$force ){
-                $tree = &$this->cached_nested_pages[$tpl_id];
+            $user_level = ( isset($AUTH->user->access_level) ) ? (int)$AUTH->user->access_level : 0;
+            $cache_key = (string)$tpl_id . ':' . (defined('K_ADMIN') ? 'admin' : (string)$user_level);
+
+            if( array_key_exists($cache_key, $this->cached_nested_pages) && !$force ){
+                $tree = &$this->cached_nested_pages[$cache_key];
                 if( $tree->cmp_field!=$orderbyfield || $tree->cmp_order!=$order ){
                     $tree->set_sort( $orderbyfield, $order );
                     $tree->sort(1);
@@ -1055,12 +847,20 @@
                 $tree->set_sort( $orderbyfield, $order );
                 $tree->crumbs = null; // will be filled, if required, by calling tags e.g. 'nested_pages'.
 
+                if( !defined('K_ADMIN') && (int)$tpl_access_level > $user_level ){
+                    $this->cached_nested_pages[$cache_key] = &$tree;
+                    return $tree;
+                }
+
                 $cols = array( 'p.id, p.page_title as title, p.page_name as name, p.creation_date, p.publish_date, p.access_level, p.comments_count,
                               p.nested_parent_id as pid, p.weight, p.show_in_menu, p.menu_text, p.is_pointer, p.pointer_link, p.pointer_link_detail, p.open_external, p.masquerades, p.strict_matching,
                               count(p2.id) as drafts_count' );
                 $tables = K_TBL_PAGES . " p left outer join " . K_TBL_PAGES . " p2 on p.id = p2.parent_id";
-                $sql = 'p.template_id=' . $DB->sanitize( $tpl_id );
+                $sql = 'p.template_id=' . (int)$tpl_id;
                 $sql .= " AND p.parent_id=0"; //skip drafts
+                if( !defined('K_ADMIN') ){
+                    $sql .= ' AND p.access_level <= ' . $user_level;
+                }
                 $sql .= ' group by p.id';
                 $rows = $DB->select( $tables, $cols, $sql );
 
@@ -1086,7 +886,7 @@
                 }
                 $tree->sort(1);
                 $tree->set_children_count();
-                $this->cached_nested_pages[$tpl_id] = &$tree;
+                $this->cached_nested_pages[$cache_key] = &$tree;
             }
 
             return $tree;
@@ -1327,7 +1127,8 @@
             }
             else{
 
-                $tree = new $class_name( array('id'=>'-1', 'name'=>'_root_'), new KError()/*dummy*/ );
+                $dummyErr = new KError();
+                $tree = new $class_name( array('id'=>'-1', 'name'=>'_root_'), $dummyErr/*dummy*/ );
                 $tree->set_sort( $orderbyfield, $order );
                 $tree->crumbs = null; // will be filled, if required, by calling tags
 
@@ -1362,7 +1163,7 @@
             $type = trim( $type );
             if( !$type ) return array();
 
-            if( !is_array($arr_actions[$type]) ){
+            if( !isset($arr_actions[$type]) || !is_array($arr_actions[$type]) ){
                 $arr_actions[$type] = array();
                 $tree = &$this->get_admin_actions();
                 $actions = &$tree->find( $type );
@@ -1519,6 +1320,7 @@
         function access_levels_dropdown( $selected_level, $max_level, $min_level=0, $inherited=0, $simple_mode=0 ){
             global $DB, $FUNCS;
 
+            $html = '';
             if( !$simple_mode ){
                 $html .= '<div class="select dropdown">';
             }
@@ -1684,30 +1486,58 @@
             $locale = trim( $locale );
             $charset = trim( $charset );
 
-            $ts = ( $gmt ) ? @strtotime($date) - (K_GMT_OFFSET * 60 * 60) :  @strtotime($date);
+            $ts = ( $gmt ) ? @strtotime($date) - (K_GMT_OFFSET * 60 * 60) : @strtotime($date);
+            if( $ts === false ) return '';
 
             if( strpos($format, "%")===FALSE ){
-                return @date( $format, $ts );
+                return date( $format, $ts );
             }
-            else{// use strftime
-                if( $locale ){
-                    $orig_locale = setlocale(LC_ALL, "0");
-                    @setlocale(LC_ALL, $locale);
-                }
 
-                $val = @strftime( $format, $ts );
+            // Convert legacy strftime format specifiers cleanly on PHP 8.5 (IntlDateFormatter when locale given)
+            $intlLocale = $locale !== '' ? preg_replace('/\..*$/', '', $locale) : 'en_US';
+            $dt = (new \DateTimeImmutable('@' . $ts))->setTimezone(new \DateTimeZone(date_default_timezone_get() ?: 'UTC'));
 
-                if( $locale ){
-                    @setlocale(LC_ALL, $orig_locale);
-                }
-                if( $charset ){
-                    if( function_exists('iconv') ){
-                        $val = @iconv( $charset, 'UTF-8', $val );
-                    }
-                }
-
-                return $val;
-            }
+            return (string) preg_replace_callback('/%([a-zA-Z%])/', static function(array $m) use ($dt, $intlLocale, $locale): string {
+                $fmtPattern = static fn(string $pattern) => (
+                    $locale !== '' && class_exists(\IntlDateFormatter::class)
+                        ? (new \IntlDateFormatter((string)$intlLocale, \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, $dt->getTimezone()->getName(), \IntlDateFormatter::GREGORIAN, $pattern))->format($dt)
+                        : false
+                );
+                return match($m[1]) {
+                    '%' => '%',
+                    'Y' => $dt->format('Y'),
+                    'y' => $dt->format('y'),
+                    'm' => $dt->format('m'),
+                    'n' => "\n",
+                    't' => "\t",
+                    'd' => $dt->format('d'),
+                    'e' => sprintf('%2d', (int)$dt->format('j')),
+                    'j' => sprintf('%03d', (int)$dt->format('z') + 1),
+                    'H' => $dt->format('H'),
+                    'k' => sprintf('%2d', (int)$dt->format('G')),
+                    'I' => $dt->format('h'),
+                    'l' => sprintf('%2d', (int)$dt->format('g')),
+                    'M' => $dt->format('i'),
+                    'S' => $dt->format('s'),
+                    'p' => $dt->format('A'),
+                    'P' => $dt->format('a'),
+                    's' => (string)$dt->getTimestamp(),
+                    'z' => $dt->format('O'),
+                    'Z' => $dt->format('T'),
+                    'w' => $dt->format('w'),
+                    'u' => $dt->format('N'),
+                    'B' => (string)($fmtPattern('MMMM') ?: $dt->format('F')),
+                    'b', 'h' => (string)($fmtPattern('MMM') ?: $dt->format('M')),
+                    'A' => (string)($fmtPattern('EEEE') ?: $dt->format('l')),
+                    'a' => (string)($fmtPattern('EEE') ?: $dt->format('D')),
+                    'F' => $dt->format('Y-m-d'),
+                    'T' => $dt->format('H:i:s'),
+                    'R' => $dt->format('H:i'),
+                    'r' => $dt->format('h:i:s A'),
+                    'D' => $dt->format('m/d/y'),
+                    default => $m[0],
+                };
+            }, $format);
         }
 
         function get_link( $masterpage ){
@@ -1733,6 +1563,7 @@
             $skip_qs = array_merge( array('p', 'f', 'd', 'fname', 'pname', '_nr_'), $skip_qs, $skip_qs2 );
 
             $sep = '';
+            $qs = '';
             foreach( $_GET as $qk=>$qv ){
                 if( in_array($qk, $skip_qs) ) continue;
 
@@ -2107,37 +1938,11 @@
         }
 
         function hash_hmac( $key, $data ){
-            if ( !function_exists('hash_hmac') ){
-                // http://www.php.net/manual/
-                // RFC 2104 HMAC implementation for php.
-                // Creates an md5 HMAC.
-                // Eliminates the need to install mhash to compute a HMAC
-                // Hacked by Lance Rushing
-                $b = 64; // byte length for md5
-                if (strlen($key) > $b) {
-                    $key = pack("H*",md5($key));
-                }
-                $key  = str_pad($key, $b, chr(0x00));
-                $ipad = str_pad('', $b, chr(0x36));
-                $opad = str_pad('', $b, chr(0x5c));
-                $k_ipad = $key ^ $ipad;
-                $k_opad = $key ^ $opad;
-                return md5($k_opad  . pack("H*",md5($k_ipad . $data)));
-
-            }
-            else{
-                return hash_hmac( 'md5', $key, $data );
-            }
+            return hash_hmac( 'sha256', (string)$key, (string)$data );
         }
 
         function generate_key( $len ){
-            $chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz';
-            $key = '';
-            for( $i = 0; $i < $len; $i++ ){
-                $pos = rand(0, strlen($chars)-1);
-                $key .= $chars[$pos];
-            }
-            return $key;
+            return (new \CouchCMS\Security\CryptoService())->generateRandomKey( max(1, (int)$len) );
         }
 
         function create_nonce( $action, $username='', $last_period=0 ){
@@ -2167,14 +1972,16 @@
 
         function validate_nonce( $action, $nonce='' ){
             global $AUTH;
-            if( empty($nonce) ){ $nonce = $_REQUEST['nonce']; }
+            if( empty($nonce) ){ $nonce = (string)($_REQUEST['nonce'] ?? ''); }
+            $nonce = (string)$nonce;
 
             $nonce_orig = $this->create_nonce( $action );
-            if( $nonce != $nonce_orig ){
+            if( $nonce === '' || !hash_equals($nonce_orig, $nonce) ){
                 // try moving back one period
                 $nonce_orig = $this->create_nonce( $action, '', 1 );
-                if( $nonce != $nonce_orig ){
-                    ob_end_clean();
+                if( $nonce === '' || !hash_equals($nonce_orig, $nonce) ){
+                    if( ob_get_level() > 0 ) ob_end_clean();
+                    http_response_code(403);
                     echo 'Security tokens do not tally for executing this action. Please try again.';
                     if( $AUTH->user->access_level >= K_ACCESS_LEVEL_ADMIN ){
                         echo '<br /><a href="'.K_ADMIN_URL . K_ADMIN_PAGE.'">Admin Panel</a>';
@@ -2185,13 +1992,15 @@
         }
 
         function check_nonce( $action, $nonce='' ){
-            global $AUTH;
-            if( empty($nonce) ){ $nonce = $_REQUEST['nonce']; }
+            if( empty($nonce) ){ $nonce = (string)($_REQUEST['nonce'] ?? ''); }
+            $nonce = (string)$nonce;
+            if( $nonce === '' ) return false;
+
             $nonce_orig = $this->create_nonce( $action );
-            if( $nonce != $nonce_orig ){
+            if( !hash_equals($nonce_orig, $nonce) ){
                 // try moving back one period
                 $nonce_orig = $this->create_nonce( $action, '', 1 );
-                if( $nonce != $nonce_orig ){
+                if( !hash_equals($nonce_orig, $nonce) ){
                     return false;
                 }
             }
@@ -2222,51 +2031,23 @@
         }
 
         function encrypt( $text, $hash_key='' ){
-
-            $key = $this->get_secret_key();
+            $key = (string)$this->get_secret_key();
             if( $hash_key ){
-                $key = $this->hash_hmac( $hash_key, $key );
+                $key = $this->hash_hmac( (string)$hash_key, $key );
             }
-
-            // implementation of RC4 encryption algorithm.
-            // http://pt.wikipedia.org/wiki/RC4
-            // 1. key-scheduling algorithm (KSA)
-            $S = array();
-            for( $i = 0; $i < 256; $i++ ){
-                $S[$i] = $i;
-            }
-            $keylen = strlen( $key );
-            $j = 0;
-            for( $i = 0; $i < 256; $i++ ){
-                $j = ( $j + $S[$i] + ord($key[$i % $keylen]) ) % 256;
-                // swap
-                $tmp = $S[$i];
-                $S[$i] = $S[$j];
-                $S[$j] = $tmp;
-            }
-
-            // 2. pseudo-random generation algorithm (PRGA)
-            $textlen = strlen( $text );
-            $i = $j = 0;
-            for( $k = 0; $k < $textlen; $k++ ){
-                $i = ($i + 1) % 256;
-                $j = ($j + $S[$i]) % 256;
-                // swap
-                $tmp = $S[$i];
-                $S[$i] = $S[$j];
-                $S[$j] = $tmp;
-
-                $tmp = $S[(($S[$a] + $S[$j]) % 256)];
-                $tmp = ord(substr($text, $k, 1)) ^ $tmp;
-                $result .= chr($tmp);
-            }
-
-            return $result;
-
+            return 'v2:' . (new \CouchCMS\Security\CryptoService())->encrypt((string)$text, $key);
         }
 
         function decrypt( $text, $hash_key='' ){
-            return $this->encrypt( $text, $hash_key );
+            $text = (string)$text;
+            if( !str_starts_with($text, 'v2:') ){
+                return '';
+            }
+            $key = (string)$this->get_secret_key();
+            if( $hash_key ){
+                $key = $this->hash_hmac( (string)$hash_key, $key );
+            }
+            return (new \CouchCMS\Security\CryptoService())->decrypt(substr($text, 3), $key) ?? '';
         }
 
         function get_setting( $key, $default=null ){
@@ -2338,12 +2119,10 @@
             global $DB;
 
             $this->cached_settings = array();
-            $rs = @mysql_query( 'select * from '.K_TBL_SETTINGS, $DB->conn );
-            if( $rs ){
-                while( $row = mysql_fetch_row($rs) ) {
-                    $this->cached_settings[$row[0]] = $row[1];
-                }
-                mysql_free_result( $rs );
+            if( !$DB->is_table_exists(K_TBL_SETTINGS) ) return;
+            $rows = $DB->raw_select_rows( 'SELECT k_key, k_value FROM ' . K_TBL_SETTINGS );
+            foreach( $rows as $row ){
+                $this->cached_settings[$row[0]] = $row[1];
             }
         }
 
@@ -2656,51 +2435,8 @@
         }
 
         function sanitize_url( $url, $default='', $only_local=0 ){
-            $url = trim( $url );
-            $default = trim( $default );
-
-            if( strlen($url) ){
-                // Only chars permitted to remain unencoded in urls remain
-                $url = preg_replace( array('/</', '/>/', '/"/', '/\x00+/'), array('', '', '', ''), $url );
-                $url = preg_replace( '|[^a-z0-9:#@%/;,\'$()~_?\+-=\\\.&!]|i', '', $url );
-
-                // remove newlines
-                $newlines = array('%0d', '%0D', '%0a', '%0A');
-                $found = true;
-                while( $found == true ){
-                    $val_before = $url;
-                    for( $i = 0; $i < count($newlines); $i++ ){
-                        $url = str_replace( $newlines[$i], '', $url );
-                    }
-                    if( $val_before == $url ){ $found = false; }
-                }
-
-                if( strlen($url) ){
-                    if( $only_local ){ // don't allow redirects external to our site
-                        if( !strlen($default) ) $default=K_SITE_URL;
-
-                        // only absolute paths allowed..
-                        if( strpos($url,'/')===0 ){ // either beginning with '/' with the following exceptions..
-                            if( strpos($url,'//')===0 || strpos($url, '/\\')===0 || strpos($url, '/http:')===0 || strpos($url, '/https:')===0 || strpos($url, '//')!==false){
-                                $url = $default;
-                            }
-                        }
-                        else{
-                            if( strpos($url, K_SITE_URL)!==0 ){ // or beginning with full URL of the site
-                                $url = $default;
-                            }
-                        }
-                    }
-                }
-                else{
-                    $url = $default;
-                }
-            }
-            else{
-                $url = $default;
-            }
-
-            return $url;
+            $siteUrl = defined('K_SITE_URL') ? (string)K_SITE_URL : '/';
+            return (new \CouchCMS\Security\UrlValidator())->sanitizeUrl((string)$url, (string)$default, $siteUrl, (bool)$only_local);
         }
 
         function invalidate_cache(){
@@ -2711,7 +2447,8 @@
             if( $skip ) return;
 
             // Invalidate cache
-            $file = K_COUCH_DIR . 'cache/' . 'cache_invalidate.dat';
+            $cacheDir = defined('K_CACHE_DIR') ? K_CACHE_DIR : (dirname(K_COUCH_DIR) . '/storage/cache/');
+            $file = $cacheDir . 'cache_invalidate.dat';
             if( file_exists($file) ) @unlink( $file );
             if($fp = @fopen($file, 'a') ){
                 @fclose( $fp );
@@ -2878,19 +2615,28 @@ OUT;
                         }
 
                         if( isset($pp_price) ){
+                            if( trim((string)K_PAYPAL_EMAIL) === '' ){
+                                return KFuncs::raise_error( 'PayPal seller email is not configured.' );
+                            }
+
+                            if( !KFuncs::is_non_zero_natural($quantity) ){
+                                return KFuncs::raise_error( 'Invalid payment quantity('.$quantity.')' );
+                            }
+                            $qty = (int)$quantity;
+                            $expectedAmount = ((float)$pp_price) * $qty * 0.995;
 
                             // Validate payment made is not less than price * quantity (allow a little margin to take rounding into consideration)
-                            if( $payment_amount < ($pp_price*$quantity*0.995) ){
-                                return KFuncs::raise_error( 'Payment made('.$payment_amount.') less than price('.$pp_price.') x quantity('.$quantity.')' );
+                            if( !is_numeric($payment_amount) || (float)$payment_amount < $expectedAmount ){
+                                return KFuncs::raise_error( 'Payment made('.$payment_amount.') less than price('.$pp_price.') x quantity('.$qty.')' );
                             }
 
                             // Validate currency of payment matches currency of price
-                            if( trim($payment_currency) != trim(K_PAYPAL_CURRENCY) ){
+                            if( strcasecmp(trim((string)$payment_currency), trim((string)K_PAYPAL_CURRENCY)) !== 0 ){
                                 return KFuncs::raise_error( 'Payment currency('.$payment_currency.') does not match price currency('.K_PAYPAL_CURRENCY.')' );
                             }
 
                             // Finally validate that the payment has been made to the right account
-                            if( trim($receiver_email) != trim(K_PAYPAL_EMAIL) ){
+                            if( strcasecmp(trim((string)$receiver_email), trim((string)K_PAYPAL_EMAIL)) !== 0 ){
                                 return KFuncs::raise_error( 'Receiver email('.$receiver_email.') does not match seller\'s email('.K_PAYPAL_EMAIL.')' );
                             }
 
@@ -3129,19 +2875,33 @@ OUT;
             $arr_ranges = array();
             $arr_selected_ranges = array();
             $arr_keywords = array();
-
-            if( $in_title ){
-                //foreach( explode( ' ', $keywords ) as $kw ){
-                foreach( $keywords as $kw ){
-                    while( @preg_match("/[^\>](".$kw.")[^\<]/i", " ".$content." ", $matches) ){
-                        $content = @preg_replace( "/".$matches[1]."/i", "<b>".$matches[1]."</b>", $content );
+            $safe_keywords = array();
+            if( is_array($keywords) ){
+                foreach( array_slice($keywords, 0, 10) as $kw ){
+                    $kw = trim( (string)$kw );
+                    if( $kw !== '' && strlen($kw) <= 100 ){
+                        $safe_keywords[] = $kw;
                     }
                 }
-                return $content;
+            }
+
+            $highlight_text = static function( string $text, array $kws ): string {
+                foreach( $kws as $kw ){
+                    $pattern = '/(>[^<]*?)(' . preg_quote($kw, '/') . ')/iu';
+                    $wrapped = '>' . $text;
+                    $replaced = preg_replace($pattern, '$1<b>$2</b>', $wrapped);
+                    if( is_string($replaced) ){
+                        $text = substr($replaced, 1);
+                    }
+                }
+                return $text;
+            };
+
+            if( $in_title ){
+                return $highlight_text((string)$content, $safe_keywords);
             }
             else{
-                //foreach( explode( ' ', $keywords ) as $kw ){
-                foreach( $keywords as $kw ){
+                foreach( $safe_keywords as $kw ){
                     $arr_keywords[] = new KKeyword( $kw, $content, $arr_ranges );
                 }
 
@@ -3151,23 +2911,17 @@ OUT;
 
                 $out = array();
                 if( count($arr_selected_ranges) ){
-                    // hilight and sort ranges according to start positions
                     foreach( $arr_selected_ranges as $r ){
-                        foreach( $r->keywords as $kw ){
-                            while( @preg_match("/[^\>](".$kw.")[^\<]/i", " ".$r->text." ", $matches) ){
-                                $r->text = @preg_replace( "/".$matches[1]."/i", "<b>".$matches[1]."</b>", $r->text );
-                            }
-                        }
+                        $r->text = $highlight_text((string)$r->text, (array)$r->keywords);
                         $out[$r->start] = $r->text;
                     }
                     ksort( $out, SORT_NUMERIC );
                 }
                 else{
-                    // if no ranges selected, output the first few chars
                     $out[] = $this->excerpt( $content, K_RANGE_LEN*2 );
                 }
 
-                // output ranges
+                $str = '';
                 $sep = '<b>&hellip;</b>';
                 foreach( $out as $k=>$v ){
                     if( $k==0 ) $sep = '';
@@ -3242,89 +2996,95 @@ OUT;
                         $approved = 1;
                     }
 
+                    $lock_name = 'comment_ip_' . md5( $ip_addr );
+                    $DB->get_lock( $lock_name );
                     $DB->begin();
-                    // Serialize access
-                    $DB->select( K_TBL_PAGES, array('comments_count'), "id='" . $DB->sanitize( $page_id ). "' FOR UPDATE" );
+                    try {
+                        // Serialize access
+                        $DB->select( K_TBL_PAGES, array('comments_count'), "id='" . (int)$page_id . "' FOR UPDATE" );
 
-                    // make sure it is not double posting..
-                    $sql = "page_id='" .$DB->sanitize( $page_id ). "' AND data='" .$DB->sanitize( $data ). "' AND email='" .$DB->sanitize( $email ). "' LIMIT 1";
-                    $rs = $DB->select( K_TBL_COMMENTS, array('id'), $sql );
-                    if( count($rs) ){
-                        $DB->rollback();
-                        return $this->raise_error( $this->t('duplicate_content') );
-                    }
-
-                    $date = $this->get_current_desktop_time();
-
-                    // make sure that there is sufficient time between two comments
-                    if( $AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN ){
-                        $ts = date( 'Y-m-d H:i:s', strtotime($date) - K_COMMENTS_INTERVAL );
-                        $sql = "(ip_addr='" .$DB->sanitize( $ip_addr ). "' OR email='" .$DB->sanitize( $email ). "') AND ";
-                        $sql .= "date>='".$DB->sanitize( $ts )."' LIMIT 1";
+                        // make sure it is not double posting..
+                        $sql = "page_id='" .(int)$page_id. "' AND data='" .$DB->sanitize( $data ). "' AND email='" .$DB->sanitize( $email ). "' LIMIT 1";
                         $rs = $DB->select( K_TBL_COMMENTS, array('id'), $sql );
                         if( count($rs) ){
                             $DB->rollback();
-                            return $this->raise_error( $this->t('insufficient_interval') );
+                            return $this->raise_error( $this->t('duplicate_content') );
                         }
-                    }
 
-                    $arr_insert = array(
-                        'tpl_id'=>$tpl_id,
-                        'page_id'=>$page_id,
-                        'user_id'=>$user_id,
-                        'name'=>$name,
-                        'email'=>$email,
-                        'link'=>$link,
-                        'ip_addr'=>$ip_addr,
-                        'date'=>$date,
-                        'data'=>$data,
-                        'approved'=>$approved
-                    );
+                        $date = $this->get_current_desktop_time();
 
-                    // HOOK: alter_comment_insert
-                    $this->dispatch_event( 'alter_comment_insert', array(&$arr_insert, &$approved, $params, $node) );
+                        // make sure that there is sufficient time between two comments (cross-page serialized via lock)
+                        if( $AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN ){
+                            $ts = date( 'Y-m-d H:i:s', strtotime($date) - K_COMMENTS_INTERVAL );
+                            $sql = "(ip_addr='" .$DB->sanitize( $ip_addr ). "' OR email='" .$DB->sanitize( $email ). "') AND ";
+                            $sql .= "date>='".$DB->sanitize( $ts )."' LIMIT 1";
+                            $rs = $DB->select( K_TBL_COMMENTS, array('id'), $sql );
+                            if( count($rs) ){
+                                $DB->rollback();
+                                return $this->raise_error( $this->t('insufficient_interval') );
+                            }
+                        }
 
-                    // if everything ok, go for it
-                    $rs = $DB->insert( K_TBL_COMMENTS, $arr_insert );
-                    if( $rs!=1 ){ $DB->rollback();  return $this->raise_error( "Failed to insert record in K_TBL_COMMENTS" );}
-                    $comment_id = $DB->last_insert_id;
-
-                    // HOOK: comment_inserted
-                    $err_msg = '';
-                    $this->dispatch_event( 'comment_inserted', array($comment_id, $arr_insert, &$approved, $params, $node, &$err_msg) );
-                    if( strlen($err_msg) ){
-                        $DB->rollback();
-                        return $this->raise_error( $err_msg );
-                    }
-
-                    if( $approved ){
-                        // increase comments count for the page
-                        $rs = $this->update_comments_count( $page_id );
-                        if( $this->is_error($rs) ){ $DB->rollback();  return $rs; }
-
-                        // invalidate cache
-                        $this->invalidate_cache();
-
-                        extract( $this->get_named_vars(
-                            array(
-                                'auto_redirect'=>'1',
-                                ),
-                            $params)
+                        $arr_insert = array(
+                            'tpl_id'=>$tpl_id,
+                            'page_id'=>$page_id,
+                            'user_id'=>$user_id,
+                            'name'=>$name,
+                            'email'=>$email,
+                            'link'=>$link,
+                            'ip_addr'=>$ip_addr,
+                            'date'=>$date,
+                            'data'=>$data,
+                            'approved'=>$approved
                         );
-                        $auto_redirect = ( $auto_redirect==0 ) ? 0 : 1;
 
-                        if( $auto_redirect ){
-                            // redirect to the inserted comment
-                            $DB->commit( 1 ); // force commit, we are redirecting.
-                            $parent_link = ( K_PRETTY_URLS ) ? $this->get_pretty_template_link( $PAGE->tpl_name ) : $PAGE->tpl_name;
-                            $comment_link = K_SITE_URL . $parent_link . "?comment=" . $comment_id;
-                            header( "Location: " . $comment_link );
-                            exit;
+                        // HOOK: alter_comment_insert
+                        $this->dispatch_event( 'alter_comment_insert', array(&$arr_insert, &$approved, $params, $node) );
+
+                        // if everything ok, go for it
+                        $rs = $DB->insert( K_TBL_COMMENTS, $arr_insert );
+                        if( $rs!=1 ){ $DB->rollback(); return $this->raise_error( "Failed to insert record in K_TBL_COMMENTS" );}
+                        $comment_id = $DB->last_insert_id;
+
+                        // HOOK: comment_inserted
+                        $err_msg = '';
+                        $this->dispatch_event( 'comment_inserted', array($comment_id, $arr_insert, &$approved, $params, $node, &$err_msg) );
+                        if( strlen($err_msg) ){
+                            $DB->rollback();
+                            return $this->raise_error( $err_msg );
                         }
-                    }
 
-                    $DB->commit();
-                    return $comment_id;
+                        if( $approved ){
+                            // increase comments count for the page
+                            $rs = $this->update_comments_count( $page_id );
+                            if( $this->is_error($rs) ){ $DB->rollback(); return $rs; }
+
+                            // invalidate cache
+                            $this->invalidate_cache();
+
+                            extract( $this->get_named_vars(
+                                array(
+                                    'auto_redirect'=>'1',
+                                    ),
+                                $params)
+                            );
+                            $auto_redirect = ( $auto_redirect==0 ) ? 0 : 1;
+
+                            if( $auto_redirect ){
+                                // redirect to the inserted comment
+                                $DB->commit( 1 ); // force commit, we are redirecting.
+                                $parent_link = ( K_PRETTY_URLS ) ? $this->get_pretty_template_link( $PAGE->tpl_name ) : $PAGE->tpl_name;
+                                $comment_link = K_SITE_URL . $parent_link . "?comment=" . $comment_id;
+                                header( "Location: " . $comment_link );
+                                exit;
+                            }
+                        }
+
+                        $DB->commit();
+                        return $comment_id;
+                    } finally {
+                        $DB->release_lock( $lock_name );
+                    }
                 }
                 else{
                     return $this->raise_error( "Comments not allowed" );
@@ -3424,12 +3184,12 @@ OUT;
 
         function t( $key ){
 
-            return $this->_t[$key];
+            return $this->_t[$key] ?? $key;
         }
 
         function ti( $icon_name ){
 
-            return ( $this->_ti[$icon_name] ) ? $this->_ti[$icon_name] : $icon_name;
+            return !empty( $this->_ti[$icon_name] ) ? $this->_ti[$icon_name] : $icon_name;
         }
 
         // return rendered icon
@@ -3688,12 +3448,12 @@ OUT;
                     ob_end_clean(); die( "ERROR: function ".$func_name."(): \"".$name."\" - renderable function is not callable" );
                 }
             }
-            $entry['include_file'] = trim( $entry['include_file'] );
+            $entry['include_file'] = trim( (string)($entry['include_file'] ?? '') );
             if( $func_name=='override_render' && defined('K_THEME_OVERRIDING_RENDERABLES') ){
                 $entry['by_theme'] = true;
             }
 
-            if( !is_array($this->renderables[$name]) ) $this->renderables[$name] = array();
+            if( !isset($this->renderables[$name]) || !is_array($this->renderables[$name]) ) $this->renderables[$name] = array();
             $this->renderables[$name][] = $entry;
         }
 
@@ -3702,7 +3462,7 @@ OUT;
 
             if( !defined('K_OVERRIDING_RENDERABLES_DONE') ) $FUNCS->init_render();
 
-            if( !is_array($this->renderables[$name]) || !count($this->renderables[$name]) ){
+            if( empty($this->renderables[$name]) || !is_array($this->renderables[$name]) || !count($this->renderables[$name]) ){
                 return;
             }
             $args = func_get_args();
@@ -3735,6 +3495,7 @@ OUT;
                 $paths = array();
                 $candidate_templates = array();
                 $skip_theme_path = 0;
+                $is_ctx_root = 0;
 
                 if( count($CTX->ctx)==0 ){
                     $CTX->push( '__ROOT__' );
@@ -3808,6 +3569,7 @@ OUT;
                     $html = "No renderable template found for '$name'";
                 }
 
+                $html = '';
                 if( !$html ){
                     $html = @file_get_contents( $selected_template );
                     if( strlen($html)  ){
@@ -3836,7 +3598,7 @@ OUT;
 
             $masterpage = trim($masterpage);
             if( !$masterpage ){ ob_end_clean(); die( "ERROR: function register_route(): Please provide a template-name to register the route for" ); }
-            if( !is_array($this->routes[$masterpage]) ) $this->routes[$masterpage] = array();
+            if( !isset($this->routes[$masterpage]) || !is_array($this->routes[$masterpage]) ) $this->routes[$masterpage] = array();
 
             extract( array_merge( array(
                 'name'         => null,
@@ -3859,12 +3621,12 @@ OUT;
             ), $params) );
 
             // sanitize params
-            $name = trim( $name );
+            $name = trim( (string)$name );
             if( !$name ){ ob_end_clean(); die( "ERROR: function register_route(): Please provide a name for the route" ); }
             if( array_key_exists($name, $this->routes[$masterpage]) ){ ob_end_clean(); die( "ERROR: function register_route(): '$name' already registered for module '$masterpage'" ); }
-            $path = trim( $path );
+            $path = trim( (string)$path );
 
-            $module = trim( $module );
+            $module = trim( (string)$module );
             if( $module=='' ){ $module = $masterpage; }
 
             $route = new Route( $name, $masterpage, $path, $constraints, $values, $method, $secure, $routable, $is_match, $generate, $filters, $validators, $include_file, $class, $action, $access_callback, $access_callback_params, $module );
@@ -4061,15 +3823,15 @@ OUT;
             if( $masterpage=='' || $name=='' ){ return '#'; } // No masterpage or route name - no link
 
             // get route object
-            $routes = $this->routes[$masterpage];
-            if( !is_array($routes) || !($route = $routes[$name]) ){
+            $routes = $this->routes[$masterpage] ?? null;
+            if( !is_array($routes) || !($route = $routes[$name] ?? null) ){
                 return '#';
             }
 
             $q = $route->generate( $values );
             $link = K_ADMIN_URL . K_ADMIN_PAGE . "?o=".urlencode($masterpage);
-            if( strlen($q) ){ $link .= '&q=' . $q; }
-            if( strlen($qs) ){ $link .= '&' . $qs; }
+            if( strlen((string)$q) ){ $link .= '&q=' . $q; }
+            if( strlen((string)$qs) ){ $link .= '&' . $qs; }
 
             return $link;
         }
@@ -4333,8 +4095,8 @@ OUT;
                 curl_setopt( $ch, CURLOPT_FORBID_REUSE, 1 );
                 curl_setopt( $ch, CURLOPT_FRESH_CONNECT, 1 );
                 curl_setopt( $ch, CURLOPT_TIMEOUT, 0 );
-                curl_setopt( $ch, CURLOPT_SSL_VERIFYPEER, 0 );
-                curl_setopt( $ch, CURLOPT_SSL_VERIFYHOST, 0 );
+                curl_setopt( $ch, CURLOPT_SSL_VERIFYPEER, true );
+                curl_setopt( $ch, CURLOPT_SSL_VERIFYHOST, 2 );
                 curl_setopt( $ch, CURLOPT_HEADERFUNCTION, array($this, '_processhttpheader') );
                 curl_setopt( $ch, CURLOPT_WRITEFUNCTION, array($this, '_processhttpbody') );
 
@@ -4342,21 +4104,19 @@ OUT;
                 curl_exec( $ch );
                 $info = curl_getinfo($ch);
                 if( curl_errno($ch) ){
-                    echo "cURL Error: <br> Error Code: {". curl_errno($ch) . "}<br> Error Message: {". curl_error($ch) ."}<br>";
+                    error_log('CouchCMS masquerade cURL error ' . curl_errno($ch) . ': ' . curl_error($ch));
                 }
                 else{
 
                     // clean up temp uploaded files
                     if( is_array($post_data) ){
                         foreach( $post_data as $v ){
-                            if( $v[0]=='@' ){ @unlink( substr( $v, 1 ) ); }
+                            if( is_string($v) && isset($v[0]) && $v[0]=='@' ){ @unlink( substr( $v, 1 ) ); }
                         }
                     }
 
 
                 }
-
-                curl_close( $ch );
             }
             else{
                 // fall back to redirect if curl not available
@@ -4372,19 +4132,18 @@ OUT;
                 $ch = curl_init();
                 curl_setopt( $ch, CURLOPT_URL, $url );
                 curl_setopt( $ch, CURLOPT_RETURNTRANSFER, 1 );
-                curl_setopt( $ch, CURLOPT_SSL_VERIFYPEER, 0 );
-                curl_setopt( $ch, CURLOPT_SSL_VERIFYHOST, 0 );
+                curl_setopt( $ch, CURLOPT_TIMEOUT, 15 );
+                curl_setopt( $ch, CURLOPT_SSL_VERIFYPEER, true );
+                curl_setopt( $ch, CURLOPT_SSL_VERIFYHOST, 2 );
                 $html = curl_exec( $ch );
-                curl_close( $ch );
             }
             else{
                 $urlparts = @parse_url( $url );
                 $opts = array();
-                if( $urlparts['scheme']=='https' ){
+                if( isset($urlparts['scheme']) && $urlparts['scheme']=='https' ){
                     $opts['ssl'] = array(
-                        'verify_peer' => false,
-                        'verify_host' => false,
-                        'capture_peer_cert' => false,
+                        'verify_peer' => true,
+                        'verify_peer_name' => true,
                     );
                 }
                 $context = stream_context_create( $opts );
@@ -4610,25 +4369,11 @@ OUT;
         }
 
         function json_encode( $value ){
-            if( function_exists('json_encode') ) return json_encode( $value );
-
-            if( !class_exists('Services_JSON') ){
-                require_once( K_COUCH_DIR . 'includes/JSON.php' );
-            }
-            if( is_null($this->json) ) $this->json = new Services_JSON( SERVICES_JSON_LOOSE_TYPE );
-
-            return $this->json->encode( $value );
+            return json_encode( $value );
         }
 
         function json_decode( $value ){
-            if( function_exists('json_decode') ) return json_decode( $value, true );
-
-            if( !class_exists('Services_JSON') ){
-                require_once( K_COUCH_DIR . 'includes/JSON.php' );
-            }
-            if( is_null($this->json) ) $this->json = new Services_JSON( SERVICES_JSON_LOOSE_TYPE );
-
-            return $this->json->decode( $value );
+            return json_decode( $value, true );
         }
 
         function get_checkbox_data( $f ){ // returns checkbox's data as array
@@ -4850,7 +4595,7 @@ OUT;
         function gen_js_for_conditional_fields( $return_js=0 ){
             global $PAGE;
 
-            if( is_array($PAGE->form_dependencies) ){
+            if( is_object($PAGE) && is_array($PAGE->form_dependencies ?? null) ){
                 if( !class_exists('KCondFields') ){ require_once( K_COUCH_DIR . 'conditional-fields.php' ); }
                 $js = KCondFields::gen_js();
 
@@ -4868,7 +4613,7 @@ OUT;
         function gen_css_for_conditional_fields(){
             global $PAGE;
 
-            if( is_array($PAGE->form_dependencies) ){
+            if( is_object($PAGE) && is_array($PAGE->form_dependencies ?? null) ){
                 if( !class_exists('KCondFields') ){ require_once( K_COUCH_DIR . 'conditional-fields.php' ); }
                 $css = KCondFields::gen_css();
 
@@ -4881,6 +4626,7 @@ OUT;
 
 
     class KError{
+        var $error = 1;
         var $err_msg = '';
 
         function __construct( $err_msg='' ){

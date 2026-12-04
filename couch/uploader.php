@@ -61,10 +61,7 @@
     header("Pragma: no-cache");
 
     // Settings
-    $targetDir = ini_get("upload_tmp_dir") . DIRECTORY_SEPARATOR . "plupload";
-    if( @is_writable($targetDir)!==TRUE ){ //FIX THIS! Will always fail
-        $targetDir = $Config['UserFilesAbsolutePath'] . 'tmp';
-    }
+    $targetDir = dirname(K_COUCH_DIR) . '/storage/tmp/plupload';
 
     $cleanupTargetDir = true; // Remove old files
     $maxFileAge = 5 * 3600; // Temp file age in seconds
@@ -77,10 +74,13 @@
     // Get parameters
     $chunk = isset($_REQUEST["chunk"]) ? intval($_REQUEST["chunk"]) : 0;
     $chunks = isset($_REQUEST["chunks"]) ? intval($_REQUEST["chunks"]) : 0;
-    $fileName = isset($_REQUEST["name"]) ? $_REQUEST["name"] : '';
+    $fileName = isset($_REQUEST["name"]) ? basename((string)$_REQUEST["name"]) : '';
 
     // Clean the fileName for security reasons
-    $fileName = preg_replace('/[^\w\._-]+/', '_', $fileName);
+    $fileName = preg_replace('/[^\w\._-]+/', '_', $fileName) ?? 'upload.bin';
+    if ($fileName === '' || $fileName === '.' || $fileName === '..') {
+        $fileName = 'upload.bin';
+    }
 
     // Make sure the fileName is unique but only if chunking is disabled
     if ($chunks < 2 && file_exists($targetDir . DIRECTORY_SEPARATOR . $fileName)) {
@@ -99,9 +99,7 @@
 
     // Create target dir
     if (!file_exists($targetDir)){
-        $oldumask = umask(0);
-        @mkdir( $targetDir, 0777 );
-        umask( $oldumask );
+        @mkdir( $targetDir, 0750, true );
     }
 
     // Remove old temp files
@@ -201,18 +199,27 @@
         global $_K_IMAGE; // will contain either full url of the uploaded image or error
         $_GET['Command'] = 'FileUpload';
         $_GET['CurrentFolder'] = $fn;
-        DoResponse();
+        try {
+            DoResponse();
 
-        // success?
-        if( $FUNCS->is_error($_K_IMAGE) ){
-            die( $_K_IMAGE->err_msg );
-        }
+            // success?
+            if( $FUNCS->is_error($_K_IMAGE) ){
+                die( $_K_IMAGE->err_msg );
+            }
 
-        // Move on to create a cloned page using the uploaded image
-        $path_parts = $FUNCS->pathinfo( $fileName );
-        $res = create_cloned_page( $tpl, $fid, $cid, $rid, $path_parts['filename'], $_K_IMAGE );
-        if( $FUNCS->is_error($res) ){
-            die( $res->err_msg );
+            // Move on to create a cloned page using the uploaded image
+            $path_parts = $FUNCS->pathinfo( $fileName );
+            $res = create_cloned_page( $tpl, $fid, $cid, $rid, $path_parts['filename'], $_K_IMAGE );
+            if( $FUNCS->is_error($res) ){
+                die( $res->err_msg );
+            }
+        } finally {
+            if (is_file($filePath)) {
+                @unlink($filePath);
+            }
+            if (is_file("{$filePath}.part")) {
+                @unlink("{$filePath}.part");
+            }
         }
 
     }

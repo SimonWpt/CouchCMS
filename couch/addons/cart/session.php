@@ -65,7 +65,7 @@
         // get flash data from session (sort of an extended constructor)
         function deserialize(){
             if(!session_id()) @session_start();
-            $data = $_SESSION['KSESSIONmsgs'];
+            $data = $_SESSION['KSESSIONmsgs'] ?? null;
 
             if( is_array($data) && count($data) ){
                 // fill variables

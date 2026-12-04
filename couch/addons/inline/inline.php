@@ -20,7 +20,7 @@
             $skip_ckeditor = ( trim($skip_ckeditor)==1 ) ? 1 : 0;
             $no_border = ( trim($no_border)==1 ) ? 1 : 0; // border around contenteditable areas
             $prompt_text = trim( $prompt_text );
-            $prompt_text = strlen( $prompt_text ) ? str_replace( "'", "\'", $prompt_text ) : 'Inline-edit has unsaved changes';
+            $prompt_text = strlen( $prompt_text ) ? $prompt_text : 'Inline-edit has unsaved changes';
 
             $js_link = K_ADMIN_URL . 'addons/inline/tinybox2/tinybox.js?ver='.K_INLINE_BUILD;
             $css_link = K_ADMIN_URL . 'addons/inline/tinybox2/style.css?ver='.K_INLINE_BUILD;

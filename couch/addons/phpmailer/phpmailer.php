@@ -29,8 +29,7 @@
         function send_mail_handler( &$from, &$to, &$subject, &$text, &$headers, &$result, &$arr_config, $debug ){
             global $FUNCS, $CTX;
 
-            require_once( K_COUCH_DIR.'addons/phpmailer/PHPMailer/PHPMailerAutoload.php' );
-            $mail = new PHPMailer;
+            $mail = new \PHPMailer\PHPMailer\PHPMailer( false );
 
             $mail->XMailer = 'PHPMailer';
 
@@ -126,11 +125,19 @@
             $mail->Body    = $text;
 
             // attachments
+            $tmp_mail_dir = realpath( dirname(K_COUCH_DIR) . '/storage/tmp/mail' );
+            $temp_files = array();
             if( is_array($arr_config) ){
                 foreach( $arr_config['att'] as $att ){
                     if( !$att['encoding'] ) $att['encoding']='base64';
 
                     if( $att['is_file'] ){ // file from file-system
+                        if( $tmp_mail_dir !== false && is_string($att['data']) ){
+                            $real_att = realpath( $att['data'] );
+                            if( $real_att !== false && str_starts_with($real_att, $tmp_mail_dir . DIRECTORY_SEPARATOR) ){
+                                $temp_files[] = $real_att;
+                            }
+                        }
                         if( $att['cid'] ){ // inline
                             $mail->addEmbeddedImage( $att['data'], $att['cid'], $att['name'], $att['encoding'], $att['mime_type'] );
                         }
@@ -163,12 +170,22 @@
             @set_time_limit( 0 );
 
             // aaand send it!
-            $result = $mail->send();
-
-            if( $this->config['debug'] || $debug ){
-                $log = ob_get_contents();
-                ob_end_clean();
-                $FUNCS->log( $log );
+            try{
+                $result = $mail->send();
+            }
+            finally{
+                if( $this->config['debug'] || $debug ){
+                    $log = ob_get_contents();
+                    if( ob_get_level() > 0 ){
+                        ob_end_clean();
+                    }
+                    $FUNCS->log( $log );
+                }
+                foreach( $temp_files as $tmp_file ){
+                    if( is_file($tmp_file) ){
+                        @unlink( $tmp_file );
+                    }
+                }
             }
 
             return 1; // tell $FUNCS to skip any further processing of the function call
@@ -495,22 +512,23 @@
                 return $FUNCS->raise_error( 'The uploaded file exceeds the '.$this->max_size.' KB size permitted' );
             }
 
-            $dest_folder = $FUNCS->get_tmp_dir();
-            if( !$dest_folder ){
+            $dest_folder = dirname(K_COUCH_DIR) . '/storage/tmp/mail/';
+            if( !is_dir($dest_folder) ){
+                @mkdir( $dest_folder, 0750, true );
+            }
+            if( !is_dir($dest_folder) || !is_writable($dest_folder) ){
                 return $FUNCS->raise_error( 'Temporary folder for uploads is not available' );
             }
 
             // move file
-            $disk_file_name = md5( $AUTH->hasher->get_random_bytes(16) );
+            $disk_file_name = bin2hex( random_bytes(16) );
             $dest_file_path = $dest_folder . $disk_file_name . '.' . $file_ext;
             if( !@copy($file['tmp_name'], $dest_file_path) ){
                 if( !@move_uploaded_file($file['tmp_name'], $dest_file_path) ){
                     return $FUNCS->raise_error( 'Failed to move file' );
                 }
             }
-            $oldumask = umask( 0 );
-            @chmod( $dest_file_path, 0777 );
-            umask( $oldumask );
+            @chmod( $dest_file_path, 0640 );
 
             // Some further checks on the uploaded file before truly accepting it
             // if the moved file 'claims' to be an image..
@@ -528,20 +546,17 @@
                 }
             }
             else{
-                // if a non HTML file..
-                if( !in_array($file_ext, array('html', 'htm', 'xml', 'xsd', 'txt', 'js')) ){
-                    // ..make sure it does not contain any HTML
-                    $fp = @fopen( $dest_file_path, 'rb' );
-                    if( $fp !== false ){
-                        $content = trim( strtolower(fread($fp, 1024)) );
-                        fclose( $fp );
-                        if( $content ){
-                            $forbidden_tags = array( 'body', 'head', 'html', 'img', 'pre', 'script', 'table', 'title', 'plaintext', 'a href' );
-                            foreach( $forbidden_tags as $tag ){
-                                if( strpos($content, '<' . $tag)!==false ){
-                                    @unlink( $dest_file_path );
-                                    return $FUNCS->raise_error( 'Invalid file content' );
-                                }
+                // Make sure non-image files do not contain active HTML/SVG/script markup
+                $fp = @fopen( $dest_file_path, 'rb' );
+                if( $fp !== false ){
+                    $content = trim( strtolower(fread($fp, 4096)) );
+                    fclose( $fp );
+                    if( $content ){
+                        $forbidden_tags = array( '<body', '<head', '<html', '<img', '<pre', '<script', '<table', '<title', '<plaintext', '<a ', '<svg', '<iframe', '<object', '<embed', '<foreignobject' );
+                        foreach( $forbidden_tags as $tag ){
+                            if( strpos($content, $tag)!==false ){
+                                @unlink( $dest_file_path );
+                                return $FUNCS->raise_error( 'Invalid file content' );
                             }
                         }
                     }

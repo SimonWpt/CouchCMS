@@ -100,14 +100,10 @@
             $fid = $this->id;
 
             $sql = "SELECT cid FROM ".K_TBL_RELATIONS." WHERE pid = '".$pid."' AND fid = '".$fid."'";
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $rows = $DB->raw_select_rows( $sql );
 
             $this->items_selected = array();
-            while( $row=mysql_fetch_row($result) ){
+            foreach( $rows as $row ){
                 $this->items_selected[] = $row[0];
             }
         }
@@ -193,23 +189,18 @@
                 $sql .= "ORDER BY p.".$orderby." ".$order."\r\n";
             }
 
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $res_rows = $DB->raw_select_rows( $sql );
 
             if( is_array($arr_posted) && !$for_render ){
-                while( $row=mysql_fetch_row($result) ){
+                foreach( $res_rows as $row ){
                     $rows[] = $row[0];
                 }
             }
             else{
-                while( $row=mysql_fetch_row($result) ){
+                foreach( $res_rows as $row ){
                     $rows[$row[0]] = $row[1];
                 }
             }
-            mysql_free_result( $result );
 
             return $rows;
         }
@@ -461,14 +452,10 @@
             $fid = $this->id;
 
             $sql = "SELECT cid FROM ".K_TBL_RELATIONS." WHERE pid = '".$pid."' AND fid = '".$fid."'";
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $rows = $DB->raw_select_rows( $sql );
 
             $arr_recs = array();
-            while( $row=mysql_fetch_row($result) ){
+            foreach( $rows as $row ){
                 $arr_recs[] = $row[0];
             }
 

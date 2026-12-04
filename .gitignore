@@ -1,0 +1,10 @@
+.cybedefend/
+/vendor/
+/.phpunit.result.cache
+/.php-cs-fixer.cache
+/couch/config.php
+/storage/cache/
+/storage/database/
+/storage/locks/
+/storage/logs/
+/storage/tmp/

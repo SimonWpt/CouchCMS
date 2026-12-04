@@ -44,13 +44,15 @@
 
     $data = $_GET['auth'];
     $data = str_replace( ' ', '+', $data ); // for some reason, '+' is getting converted to space in $_GET. (happens when urldecode is used on '+')
-    list( $link, $key, $expiry, $access_level, $prompt_login, $action, $cache_for, $count_hits, $hash ) = explode( '|', $data );
+    $parts = explode( '|', $data );
+    if( count($parts) !== 9 ){ ob_end_clean(); die; }
+    list( $link, $key, $expiry, $access_level, $prompt_login, $action, $cache_for, $count_hits, $hash ) = $parts;
 
     // First of all verify the hash to make sure the data has not been tampered with.
     $data = $link . '|' . $key . '|' . $expiry . '|' . $access_level . '|' . $prompt_login . '|' . $action . '|' . $cache_for . '|' . $count_hits;
     $key2 = $FUNCS->hash_hmac( $data, $FUNCS->get_secret_key() );
     $hash2 = $FUNCS->hash_hmac( $data, $key2 );
-    if( $hash2 != $hash ) { ob_end_clean(); die; }
+    if( !hash_equals($hash2, (string)$hash) ) { ob_end_clean(); die; }
 
     if( $FUNCS->is_non_zero_natural($link) ){
         $is_attachment = 1; // editable region of type 'securefile'
@@ -291,30 +293,22 @@
         }
         $mime_type = get_mime_type( $ext );
 
-        ob_end_clean();
-        header("Pragma: public");
-        if( $is_attachment && $cache_for && !($expiry || $access_level || $prompt_login ) ){
-            //$cache_for = 60 * 60 * 24 * 3;
-            header("Expires: " . @gmdate("D, d M Y H:i:s", time() + $cache_for) . " GMT");
-            header("Cache-Control: max-age=".$cache_for.", must-revalidate");
+        if( ob_get_level() > 0 ) ob_end_clean();
+        if( $force_download || $is_attachment ){
+            \CouchCMS\Security\SecurityHeaders::emitAttachmentHeaders( (string)$fname, (string)$mime_type, (int)$size );
         }
         else{
+            header("Pragma: public");
             header("Expires: 0");
             header("Cache-Control: must-revalidate, post-check=0, pre-check=0");
             header("Cache-Control: private",false);
-        }
-        if( $force_download ){
-            header("Content-Description: File Transfer");
-            header("Content-Type: application/force-download");
-            header("Content-Disposition: attachment; filename=\"".$fname."\"\n");
-        }
-        else{
-            header("Content-Disposition: filename=\"".$fname."\"\n");
-            header("Content-Type: ".$mime_type."\n");
-        }
-        header("Content-transfer-encoding: binary\n");
-        if( $size ){
-            header("Content-Length: ".$size."\n");
+            header("Content-Security-Policy: sandbox");
+            header("X-Content-Type-Options: nosniff");
+            header("Content-Disposition: attachment; filename=\"".str_replace(['"', "\r", "\n", "\0"], '', basename((string)$fname))."\"");
+            header("Content-Type: ".$mime_type);
+            if( $size ){
+                header("Content-Length: ".$size);
+            }
         }
 
         $fp = @fopen( $path, "rb" );
@@ -341,13 +335,11 @@
 
     /////////////////
     function get_path( $link, $is_attachment=null, $is_thumb=null ){
-        // If file resides on local server..
+        // If file resides on local server, confine within K_SITE_DIR
         if( strpos($link, K_SITE_URL)===0 ){
-            // ..convert link to local path.
-            $link = str_replace( K_SITE_URL, '', $link );
-            $site_dir = realpath( K_SITE_DIR ) . '/';
-            $site_dir = str_replace( '\\', '/', $site_dir );
-            $link = $site_dir . $link;
+            $rel = substr( $link, strlen(K_SITE_URL) );
+            $confined = (new \CouchCMS\Security\PathGuard())->confine( K_SITE_DIR, $rel, true );
+            return $confined ?? '';
         }
         return $link;
     }

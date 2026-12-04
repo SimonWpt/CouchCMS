@@ -162,7 +162,12 @@
         }
 
         static function _set_in_context( &$folder ){
-            global $FUNCS, $CTX, $DB;
+            global $FUNCS, $CTX, $DB, $AUTH;
+
+            $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
+            if( !defined('K_ADMIN') && (int)$folder->access_level > $user_level ){
+                return;
+            }
 
             $folder_masterpage = $CTX->get('k_folder_masterpage', 1);
             $folder_masterpage_id = $CTX->get('k_folder_masterpage_id', 1);

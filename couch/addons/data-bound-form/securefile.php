@@ -62,10 +62,9 @@
 
             // Default values for params
             $default_allowed_ext = array(
-                                 '7z', 'aiff', 'asf', 'avi', 'bmp', 'csv', 'doc', 'docx', 'fla', 'flv', 'gif', 'gz', 'gzip', 'jpeg', 'jpg',
-                                 'mid', 'mov', 'mp3', 'mp4', 'mpc', 'mpeg', 'mpg', 'ods', 'odt', 'pdf', 'png', 'ppt', 'pptx', 'pxd', 'qt',
-                                 'ram', 'rar', 'rm', 'rmi', 'rmvb', 'rtf', 'sdc', 'sitd', 'svg', 'swf', 'sxc', 'sxw', 'tar', 'tgz', 'tif',
-                                 'tiff', 'txt', 'vsd', 'wav', 'webm', 'wma', 'wmv', 'xls', 'xlsx', 'xml', 'zip'
+                                 '7z', 'aiff', 'asf', 'avi', 'bmp', 'csv', 'doc', 'docx', 'gif', 'gz', 'gzip', 'jpeg', 'jpg',
+                                 'mid', 'mov', 'mp3', 'mp4', 'mpc', 'mpeg', 'mpg', 'ods', 'odt', 'pdf', 'png', 'ppt', 'pptx', 'qt',
+                                 'ram', 'rar', 'rtf', 'tar', 'tgz', 'tif', 'tiff', 'txt', 'wav', 'webm', 'webp', 'wma', 'wmv', 'xls', 'xlsx', 'zip'
                                 );
             $default_max_size = 512; // in KB
             $default_max_width = 2048;
@@ -228,7 +227,8 @@
                     $file_nonce = $_POST[$this->_get_input_name( 'secure_file_nonce' )];
 
                     // verify nonce before accepting submitted values
-                    if( $file_nonce == $this->_get_nonce( $file_id . ':' . $file_name . ':' . $file_ext . ':' . $file_size ) ){
+                    $expected_nonce = (string)$this->_get_nonce( $file_id . ':' . $file_name . ':' . $file_ext . ':' . $file_size );
+                    if( is_string($file_nonce) && hash_equals($expected_nonce, $file_nonce) ){
                         $this->data['file_id'] = $file_id;
                         $this->data['file_name'] = $file_name;
                         $this->data['file_ext'] = $file_ext;
@@ -391,28 +391,23 @@
             }
             $dest_folder = $Config['UserFilesAbsolutePath'] . 'attachments';
             if( !file_exists($dest_folder) ){
-                $oldumask = umask( 0 );
-                if( !@mkdir($dest_folder, 0777) ){
-                    umask( $oldumask );
+                if( !@mkdir($dest_folder, 0750, true) ){
                     return $FUNCS->raise_error( 'Destination folder for attachments does not exist' );
                 }
-                umask( $oldumask );
             }
             if( !@is_writable($dest_folder) ){
                 return $FUNCS->raise_error( 'Destination folder for attachments is not writable' );
             }
 
             // move file
-            $disk_file_name = md5( $AUTH->hasher->get_random_bytes(16) );
+            $disk_file_name = bin2hex( random_bytes(16) );
             $dest_file_path = $dest_folder . '/' . $disk_file_name . '.' . $file_ext;
             if( !@copy($file['tmp_name'], $dest_file_path) ){
                 if( !@move_uploaded_file($file['tmp_name'], $dest_file_path) ){
                     return $FUNCS->raise_error( 'Failed to move file' );
                 }
             }
-            $oldumask = umask( 0 );
-            @chmod( $dest_file_path, 0777 );
-            umask( $oldumask );
+            @chmod( $dest_file_path, 0640 );
 
             // Some further checks on the uploaded file before truly accepting it
             // if the moved file 'claims' to be an image..
@@ -433,20 +428,17 @@
                 $process_image = 1;
             }
             else{
-                // if a non HTML file..
-                if( !in_array($file_ext, array('html', 'htm', 'xml', 'xsd', 'txt', 'js')) ){
-                    // ..make sure it does not contain any HTML
-                    $fp = @fopen( $dest_file_path, 'rb' );
-                    if( $fp !== false ){
-                        $content = trim( strtolower(fread($fp, 1024)) );
-                        fclose( $fp );
-                        if( $content ){
-                            $forbidden_tags = array( 'body', 'head', 'html', 'img', 'pre', 'script', 'table', 'title', 'plaintext', 'a href' );
-                            foreach( $forbidden_tags as $tag ){
-                                if( strpos($content, '<' . $tag)!==false ){
-                                    @unlink( $dest_file_path );
-                                    return $FUNCS->raise_error( 'Invalid file content' );
-                                }
+                // Make sure non-image files do not contain active HTML/SVG/script markup
+                $fp = @fopen( $dest_file_path, 'rb' );
+                if( $fp !== false ){
+                    $content = trim( strtolower(fread($fp, 4096)) );
+                    fclose( $fp );
+                    if( $content ){
+                        $forbidden_tags = array( '<body', '<head', '<html', '<img', '<pre', '<script', '<table', '<title', '<plaintext', '<a ', '<svg', '<iframe', '<object', '<embed', '<foreignobject' );
+                        foreach( $forbidden_tags as $tag ){
+                            if( strpos($content, $tag)!==false ){
+                                @unlink( $dest_file_path );
+                                return $FUNCS->raise_error( 'Invalid file content' );
                             }
                         }
                     }

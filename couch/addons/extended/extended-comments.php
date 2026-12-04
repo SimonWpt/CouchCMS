@@ -236,7 +236,9 @@
         }
 
         static function set_custom_fields_in_context( $rec, $mode ){
-            global $FUNCS, $CTX, $DB;
+            global $FUNCS, $CTX, $DB, $AUTH;
+
+            $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
 
             if( $mode==2 ){ //Comments
                 if( $CTX->get('k_paginated_top') ){
@@ -285,7 +287,8 @@
                     }
 
                     $pg = new KWebpage( $tpl_id, $page_id );
-                    if( !$pg->error ){
+                    $inherited = 0;
+                    if( !$pg->error && (defined('K_ADMIN') || $pg->get_access_level($inherited) <= $user_level) ){
                         // set all custom fields in context
                         foreach( $pg->fields as $f ){
                             if( $f->system || $f->deleted ) continue;
@@ -298,6 +301,21 @@
             }
         }
 
+        static function delete_comments_for_page( &$page ){
+            global $DB;
+            if( !$page || $page->id == -1 ) return;
+            $rs = $DB->select( K_TBL_COMMENTS, array('id'), "page_id='" . (int)$page->id . "'" );
+            if( count($rs) ){
+                require_once( K_COUCH_DIR . 'comment.php' );
+                foreach( $rs as $rec ){
+                    $c = new KComment( $rec['id'] );
+                    if( $c->id != -1 ){
+                        self::delete_custom_comment_fields( $c );
+                    }
+                }
+            }
+        }
+
     }// end class
 
     $FUNCS->add_event_listener( 'add_template_params', array('KExtendedComments', 'add_template_params') );
@@ -305,4 +323,5 @@
     $FUNCS->add_event_listener( 'comment_updated', array('KExtendedComments', 'update_custom_comment_fields') );
     $FUNCS->add_event_listener( 'comment_inserted', array('KExtendedComments', 'insert_custom_comment_fields') );
     $FUNCS->add_event_listener( 'comment_deleted', array('KExtendedComments', 'delete_custom_comment_fields') );
+    $FUNCS->add_event_listener( 'page_predelete', array('KExtendedComments', 'delete_comments_for_page') );
     $FUNCS->add_event_listener( 'alter_page_tag_context', array('KExtendedComments', 'set_custom_fields_in_context') );

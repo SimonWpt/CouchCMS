@@ -223,6 +223,8 @@
                 if( $FUNCS->is_error($cur_tpl) || $cur_tpl!=$this->config['tpl_cart']) return;
 
                 $action = (int)$_GET['kcart_action'];
+                $nonce = (string)( $_POST['nonce'] ?? ($_GET['nonce'] ?? '') );
+                $FUNCS->validate_nonce( 'kcart_action', $nonce );
                 if( $action==PP_ACTION_UPDATE_ITEMS && isset($_POST['checkout']) ){
                     // Account for 'checkout' button implemented as a submit button instead of a link
                     $action = PP_ACTION_CHECKOUT;
@@ -253,16 +255,19 @@
         }
 
         function add_item(){
-            global $FUNCS, $DB;
+            global $FUNCS, $DB, $AUTH;
 
             if( isset($_POST['pp_id']) && $FUNCS->is_non_zero_natural($_POST['pp_id']) ){
 
                 $item_number = (int)$_POST['pp_id'];
-                $rs = $DB->select( K_TBL_PAGES, array('id', 'template_id'), "id = '".$DB->sanitize( $item_number )."'" );
+                $rs = $DB->select( K_TBL_PAGES, array('id', 'template_id'), "id = '".$item_number."'" );
                 if( count($rs) ){
                     $rec = $rs[0];
                     $pg = new KWebpage( $rec['template_id'], $rec['id'] );
-                    if( !$pg->error ){
+                    $inherited = 0;
+                    $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
+                    $is_published = ($pg->publish_date && $pg->publish_date !== '0000-00-00 00:00:00');
+                    if( !$pg->error && $is_published && $pg->get_access_level($inherited) <= $user_level ){
                         // get all cart related fields from page
                         $arr_pp_fields = array( 'pp_price', 'pp_options', 'pp_requires_shipping' );
                         $arr_custom_fields = array();
@@ -593,10 +598,7 @@
             $location = '';
             // redirect specified?
             if( isset($_GET['redirect']) ){
-                $location = $FUNCS->sanitize_url( trim($_GET['redirect']) ); // $_GET already comes urldecoded
-                if( strpos($location, K_SITE_URL)!==0 ){ // we don't allow redirects external to our site
-                    $location = '';
-                }
+                $location = $FUNCS->sanitize_url( trim((string)$_GET['redirect']), '', 1 );
             }
 
             if( !$location ){
@@ -841,6 +843,7 @@
             $html .= ">\r\n"; // end of opening form tag
 
             // add the hidden inputs
+            $html .= '<input type="hidden" name="nonce" value="' . htmlspecialchars( $FUNCS->create_nonce('kcart_action'), ENT_QUOTES, K_CHARSET ) . '" style="display:none;">' . "\r\n";
             if( $node->name=='pp_product_form' ){
                 $page_id = $CTX->get( 'k_page_id' );
                 $html .= '<input type="hidden" name="pp_id" value="' . $page_id . '" style="display:none;">' . "\r\n";
@@ -1138,7 +1141,7 @@
                     $html = $CART->get_link( 1, 'kcart_action=2' );
                     break;
                 case 'pp_remove_item_link':
-                    $html = $CART->get_link( 1, 'kcart_action=3&amp;line_id=' . $CTX->get('line_id') );
+                    $html = $CART->get_link( 1, 'kcart_action=3&line_id=' . $CTX->get('line_id') );
                     break;
                 case 'pp_empty_cart_link':
                     $html = $CART->get_link( 1, 'kcart_action=4' );
@@ -1156,10 +1159,16 @@
         }
 
         function get_link( $tpl, $querystring ){
+            global $FUNCS;
             $link = $this->_get_template_link( $tpl );
             if( $link ){
                 $querystring = trim( $querystring );
                 if( $querystring ){
+                    if( str_contains($querystring, 'kcart_action=') && !str_contains($querystring, 'nonce=') ){
+                        $nonce = rawurlencode( $FUNCS->create_nonce('kcart_action') );
+                        $amp = str_contains($querystring, '&amp;') ? '&amp;' : '&';
+                        $querystring .= $amp . 'nonce=' . $nonce;
+                    }
                     $sep = ( strpos($link, '?')===false ) ? '?' : '&';
                     $link = $link . $sep . $querystring;
                 }

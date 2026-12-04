@@ -17,6 +17,12 @@
     // Additionally, make sure to uncomment the following setting if the URL above begins with https:// (i.e. there is a 's' after that 'http')
     //define( 'K_HTTPS', '1' );
 
+    // 1.2
+    // Security: Explicit host allowlist & trusted reverse proxy IPs (prevents Host-header / X-Forwarded-Proto spoofing)
+    //define( 'K_ALLOWED_HOSTS', array('example.com', 'www.example.com') );
+    //define( 'K_TRUSTED_PROXIES', array('127.0.0.1') );
+    //define( 'K_ALLOW_WEB_INSTALL', 0 );
+
     // 1b.
     // Not essential but, for additional security, the 'index.php' file of Couch can be renamed to anything else.
     // If you do so, uncomment the following line and enter the new name.
@@ -40,22 +46,15 @@
     // Define the charset used by your site. If in any doubt, leave the default utf-8.
     define( 'K_CHARSET', 'utf-8' );
 
-    // MySQL settings. You need to get this info from your web host.
+    // Hybrid Storage (SQLite WAL + Filesystem content/) settings.
     // 4.
-    // Name of the database
-    define( 'K_DB_NAME', 'database_name' );
+    // Path to the SQLite database file (outside document root)
+    define( 'K_SQLITE_PATH', dirname( __DIR__ ) . '/storage/database/couch.sqlite' );
     // 5.
-    // Database username
-    define( 'K_DB_USER', 'database_username' );
-    // 6.
-    // Database password
-    define( 'K_DB_PASSWORD', 'database_password' );
-    // 7.
-    // MySQL hostname (it will usually be 'localhost')
-    define( 'K_DB_HOST', 'localhost' );
+    // Directory where extracted template schemas and readable page content live
+    define( 'K_CONTENT_DIR', dirname( __DIR__ ) . '/content/' );
     // 7b.
-    // Needed only if multiple instances of this CMS are to be installed in the same database
-    // (please use only alphanumeric characters or underscore (NO hyphen))
+    // Optional table prefix (alphanumeric / underscore only)
     define( 'K_DB_TABLES_PREFIX', '' );
 
     // 8.
@@ -105,18 +104,16 @@
     define( 'K_USE_ALTERNATIVE_MTA', 0 );
 
     // 16.
-    // Google Maps API Key.
-    // You'll have to get one for your site from 'http://code.google.com/apis/maps/'
-    // if your site makes use of Google maps.
-    define( 'K_GOOGLE_KEY', 'ABQIAAAAD7z_FToS5NSqosnG9No1ABQYPrehWcZJH1ec0SZqipYFbK_nfRT1ryCGKzl5KGpFG3y5jyPe_uClVg' );
+    // Google Maps API Key (insert your own key if your site uses Google Maps).
+    define( 'K_GOOGLE_KEY', '' );
 
     // Set the following if you use PayPal buttons to sell products.
     // 17.
-    // Set this to zero once you are ready to go live
-    define( 'K_PAYPAL_USE_SANDBOX', 1 );
+    // Set this to zero for production (1 = sandbox)
+    define( 'K_PAYPAL_USE_SANDBOX', 0 );
     // 18.
     // Email address of your PayPal 'business' account selling the item
-    define( 'K_PAYPAL_EMAIL', 'seller_1272492192_biz@gmail.com' );
+    define( 'K_PAYPAL_EMAIL', '' );
     // 19.
     // A three letter code for the currency you do your business in.
     // Some valid values are: AUD (Australian Dollar), CAD (Canadian Dollar), EUR (Euro),
@@ -149,8 +146,8 @@
     define( 'K_EXTRACT_EXIF_DATA', 0 );
 
     // 25.
-    // Set the following to '1' if you wish to use KCFinder as the default file-browser (will require PHP5 and modern browsers)
-    define( 'K_USE_KC_FINDER', 1 );
+    // Reserved for custom media upload configuration.
+    // CouchCMS uses the built-in hardened Media Manager endpoint (couch/media-browser.php).
 
     // 26.
     // If the admin-panel uses a custom theme, set the following to the folder-name of the theme.
@@ -159,10 +156,9 @@
 
     // 27.
     // Google reCAPTCHA API Keys.
-    // To use this captcha service, you need to sign up for an API key pair for your site.
-    // Please visit 'https://www.google.com/recaptcha/admin' to get the keys and enter them below.
-    define( 'K_RECAPTCHA_SITE_KEY', '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI' );
-    define( 'K_RECAPTCHA_SECRET_KEY', '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe' );
+    // Please visit 'https://www.google.com/recaptcha/admin' to generate your site keys.
+    define( 'K_RECAPTCHA_SITE_KEY', '' );
+    define( 'K_RECAPTCHA_SECRET_KEY', '' );
 
     // 28.
     // Set this to '1' for gen_dump.php utilty to work with dump files of very large sizes

@@ -317,7 +317,7 @@
 
                     $sql .= "WHERE template_id = '".$tpl_id."' AND sub_template_id = '".$subtpl_id."' AND field_id='".$DB->sanitize($field_id)."'";
                     $DB->_query( $sql );
-                    $rs = $DB->rows_affected = mysql_affected_rows( $DB->conn );
+                    $rs = $DB->rows_affected;
                     if( $rs==-1 ) die( "ERROR: Unable to save modified value of is_stub" );
                 }
             }
@@ -515,20 +515,16 @@
             global $DB;
 
             $sql = "SELECT field_id, is_stub, filter_type FROM ".K_TBL_SUB_TEMPLATES." WHERE template_id = '".$DB->sanitize($tpl_id)."' AND sub_template_id = '".$DB->sanitize($subtpl_id)."'";
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $rows = $DB->raw_select_rows( $sql );
 
             $items_selected = array();
             if( $as_keys ){
-                while( $row=mysql_fetch_row($result) ){
+                foreach( $rows as $row ){
                     $items_selected[$row[0]] = is_null($row[1]) ? null : array( 'order'=>$row[1], 'filter'=>$row[2] );
                 }
             }
             else{
-                while( $row=mysql_fetch_row($result) ){
+                foreach( $rows as $row ){
                     $items_selected[] = $row[0];
                 }
             }

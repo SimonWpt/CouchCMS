@@ -70,6 +70,7 @@
         static function invoke( $ignore_level=0 ){
             global $DB, $FUNCS, $PAGE, $AUTH, $CTX, $k_cache_file;
 
+            $ignore_context = 0;
             if( $ignore_level > 0 ){
                 $ignore_canonical_url = 1; // if set, the url used to access page is not checked to be canonical.
                 if( $ignore_level > 1 ){
@@ -355,7 +356,7 @@
                     if( flock($handle, LOCK_EX) ){
                         ftruncate( $handle, 0 );
                         rewind( $handle );
-                        fwrite( $handle, serialize( $pg ) );
+                        fwrite( $handle, json_encode( $pg, JSON_THROW_ON_ERROR ) );
                         fflush( $handle );
                         flock( $handle, LOCK_UN );
                     }

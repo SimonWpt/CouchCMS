@@ -32,23 +32,23 @@
             unset( $cfg );
 
             // sanatize values
-            $this->config['method'] = strtolower( $this->config['method'] );
+            $this->config['method'] = strtolower( (string)($this->config['method'] ?? '') );
             if( !in_array($this->config['method'], array('curl', 'stream', 'ajax', 'manual')) ){
                 $this->config['method'] = ''; // auto detection
             }
 
-            $this->config['use_ipv4'] = ( $this->config['use_ipv4'] ) ? 1 : 0;
+            $this->config['use_ipv4'] = !empty($this->config['use_ipv4']) ? 1 : 0;
 
-            $memory_limit = intval( $this->config['memory_limit'] );
+            $memory_limit = intval( $this->config['memory_limit'] ?? 0 );
             if( !$memory_limit ) $memory_limit = 32; // 32M
             $this->config['memory_limit'] = ($memory_limit * 0.9) * 1024 * 1024;
             $this->func_exists = function_exists( 'memory_get_usage' );
 
-            $time_limit = intval( $this->config['time_limit'] );
+            $time_limit = intval( $this->config['time_limit'] ?? 0 );
             if( !$time_limit ) $time_limit = 20; // 20 seconds
             $this->config['time_limit'] = $time_limit;
 
-            $this->config['debug'] = ( $this->config['debug'] ) ? 1 : 0;
+            $this->config['debug'] = !empty($this->config['debug']) ? 1 : 0;
         }
 
         function set_listeners( $route ){
@@ -159,10 +159,7 @@
             foreach($_SERVER as $name => $value){
                 if( substr($name, 0, 5) == 'HTTP_' ){
                     $headername = str_replace(' ', '-', ucwords(strtolower(str_replace('_', ' ', substr($name, 5)))));
-                    if( $headername=='Host' || $headername=='Connection' || $headername=='Accept-Encoding' ) continue;
-                    if( defined('K_IS_MY_TEST_MACHINE') ){
-                        if( $headername=='Cookie' ) $value = str_replace( 'XDEBUG_SESSION=kksidd', '' , $value );
-                    }
+                    if( $headername=='Host' || $headername=='Connection' || $headername=='Accept-Encoding' || $headername=='Cookie' || $headername=='Authorization' ) continue;
                     $headers[] = $headername . ': ' . $value;
                 }
             }
@@ -179,8 +176,8 @@
                     curl_setopt( $ch, CURLOPT_FORBID_REUSE, 1 );
                     curl_setopt( $ch, CURLOPT_FRESH_CONNECT, 1 );
                     curl_setopt( $ch, CURLOPT_TIMEOUT, $timeout );
-                    curl_setopt( $ch, CURLOPT_SSL_VERIFYPEER, 0 );
-                    curl_setopt( $ch, CURLOPT_SSL_VERIFYHOST, 0 );
+                    curl_setopt( $ch, CURLOPT_SSL_VERIFYPEER, true );
+                    curl_setopt( $ch, CURLOPT_SSL_VERIFYHOST, 2 );
                     if( $this->config['use_ipv4'] ){
                         if( defined('CURLOPT_IPRESOLVE') && defined('CURL_IPRESOLVE_V4') ){
                            curl_setopt( $ch, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4 );
@@ -191,8 +188,6 @@
                     if( $error = curl_error( $ch ) ){
                         $ret = $FUNCS->raise_error( $error );
                     }
-
-                    curl_close( $ch );
                 }
                 else{
                     $ret = $FUNCS->raise_error( 'curl unavailable' );
@@ -217,9 +212,8 @@
                     $opts = array();
                     if( $urlparts['scheme']=='https' ){
                         $opts['ssl'] = array(
-                            'verify_peer' => false,
-                            'verify_host' => false,
-                            'capture_peer_cert' => false,
+                            'verify_peer' => true,
+                            'verify_peer_name' => true,
                         );
                     }
                     $context = stream_context_create( $opts );
@@ -455,7 +449,7 @@
                 'name'=>'process',
                 'path'=>'process/{:nonce}',
                 'constraints'=>array(
-                    'nonce'=>'([a-fA-F0-9]{32})',
+                    'nonce'=>'([a-fA-F0-9]{64})',
                 ),
                 'filters'=>'validate_gc',
                 'action'=>array($this, 'process'),

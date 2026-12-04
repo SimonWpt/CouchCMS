@@ -39,81 +39,88 @@
 
     if ( !defined('K_COUCH_DIR') ) define( 'K_COUCH_DIR', str_replace( '\\', '/', dirname(realpath(__FILE__) ).'/') );
     require_once( K_COUCH_DIR.'header.php' );
+    \CouchCMS\Security\SecurityHeaders::emitAdminNoCache();
     header( 'Content-Type: text/html; charset='.K_CHARSET );
 
-    if( $AUTH->user->id != -1 ){
-        // if already logged-in, why are you here?
+    $isResetTokenFlow = !empty($_POST['k_confirm_reset']) || (isset($_GET['act'][0]) && $_GET['act'] == 'reset');
+
+    if( !$isResetTokenFlow && $AUTH->user->id != -1 ){
+        // if already logged-in and merely visiting forgot-password landing page, redirect to home
         header("Location: ".rawurldecode(K_SITE_URL));
         die;
     }
 
     $msg = "";
     $msg_class = 'notice';
-    if( $_POST['k_submit'] ){
+    $showonlymsg = 0;
+    if( !empty($_POST['k_submit']) ){
+        $FUNCS->validate_nonce( 'forgot_password' );
         $rs = request_confirmation();
         if( $FUNCS->is_error($rs) ){
             $msg = $rs->err_msg;
             $msg_class = 'error';
         }
         else{
+            // Generic response prevents account enumeration
             $msg = $FUNCS->t( 'reset_req_email_confirm' );
             $showonlymsg = 1;
         }
     }
-    elseif( isset($_GET['act'][0]) && $_GET['act'] == 'reset' ){
-        $rs = reset_password();
+    elseif( !empty($_POST['k_confirm_reset']) ){
+        $FUNCS->validate_nonce( 'forgot_password_confirm' );
+        $tokenData = (string)($_POST['key'] ?? '');
+        $rs = reset_password( $tokenData, (string)($_POST['k_new_password'] ?? ''), (string)($_POST['k_new_password_confirm'] ?? '') );
         if( $FUNCS->is_error($rs) ){
+            // Keep rendering the form with validation feedback if the token itself is still valid
+            $verified = verify_reset_token($tokenData);
+            if( !$FUNCS->is_error($verified) ){
+                render_reset_confirmation_form($tokenData, is_array($verified) ? $verified : array(), $rs->err_msg);
+                die();
+            }
             $msg = $rs->err_msg;
             $msg_class = 'error';
         }
         else{
-            $msg = $FUNCS->t( 'reset_email_confirm' );
+            $loginHref = htmlspecialchars( K_ADMIN_URL . 'login.php', ENT_QUOTES, 'UTF-8' );
+            $msg = 'Your password has been updated. <a href="' . $loginHref . '">Log In</a>';
         }
         $showonlymsg = 1;
+    }
+    elseif( isset($_GET['act'][0]) && $_GET['act'] == 'reset' ){
+        $tokenData = (string)($_GET['key'] ?? '');
+        $verified = verify_reset_token($tokenData);
+        if( $FUNCS->is_error($verified) ){
+            $msg = $verified->err_msg;
+            $msg_class = 'error';
+            $showonlymsg = 1;
+        }
+        else{
+            render_reset_confirmation_form($tokenData, is_array($verified) ? $verified : array());
+            die();
+        }
     }
     show_form( $msg, $msg_class, $showonlymsg );
 
     ////////////////////////////////////////////////////////////////////////////
     function request_confirmation(){
-        global $FUNCS, $DB, $AUTH;
+        global $FUNCS, $AUTH;
 
         if( !K_SITE_URL_IS_EXPLICIT ){
             // refuse to send email if site url is not explicitly configured — reset link could be attacker-controlled
             return $FUNCS->raise_error( 'This feature is disabled because K_SITE_URL is not defined in config.php.<br> Please contact site admin. ' );
         }
-        $val = $FUNCS->cleanXSS( trim($_POST['k_user_name']) );
+        $val = $FUNCS->cleanXSS( trim((string)($_POST['k_user_name'] ?? '')) );
         if( $val && is_string( $val ) ){
 
             $user = $AUTH->reset_key( $val );
+            // Silently ignore unknown or disabled accounts to prevent enumeration
             if( $FUNCS->is_error($user) ){
-                return $user;
-            }
-
-            // Send confirmation email to the user
-            $name = $user->name;
-            $to = $user->email;
-            $key = $user->password_reset_key;
-            $hash = $AUTH->get_hash( $name , $key, time() + 86400 /* 24 hrs */ );
-            $reset_link = K_ADMIN_URL . "forgotpassword.php?act=reset&key=" . urlencode( $hash );
-
-            $subject = $FUNCS->t( 'reset_req_email_subject' );
-
-            $msg = $FUNCS->t( 'reset_req_email_msg_0' ) . ": \r\n";
-            $msg .= K_SITE_URL . "\r\n";
-            $msg .= $FUNCS->t( 'user_name' ) .': ' . $name . "\r\n\r\n";
-            $msg .= $FUNCS->t( 'reset_req_email_msg_1' ) . "\r\n";
-            $msg .= $reset_link ."\r\n";
-
-            $from = K_EMAIL_FROM;
-
-            $headers = array();
-            $headers['MIME-Version']='1.0';
-            $headers['Content-Type']='text/plain; charset='.K_CHARSET;
-            $rs = $FUNCS->send_mail( $from, $to, $subject, $msg, $headers );
-            if( $rs ){
                 return;
             }
-            $err_msg = $FUNCS->t( 'email_failed' );
+
+            // Send confirmation email to the user (30 min TTL)
+            $AUTH->send_password_setup_email( $user, 1800, false );
+            return;
 
         }
         else{
@@ -122,62 +129,64 @@
         return $FUNCS->raise_error( $err_msg );
     }
 
-    function reset_password(){
+    function verify_reset_token( $raw_data ){
         global $FUNCS, $DB, $AUTH;
 
-        //?act=reset&key=xxxx%7Ch5D8jruI61wwncdEmNxGKbWJMapnb6pI%7C1410647383%7C6274dd9452c643d527e5ff8e995d12ee
-        $data = $_GET['key'];
-        $data = str_replace( ' ', '+', $data );
-        list( $user, $key, $expiry, $hash ) = explode( '|', $data );
+        $data = str_replace( ' ', '+', (string)$raw_data );
+        $parts = explode( '|', $data );
+        if( count($parts) !== 4 ){
+            return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
+        }
+        list( $user, $key, $expiry, $hash ) = $parts;
 
-        // check if link has not expired
-        if( time() > $expiry ){
+        if( time() > (int)$expiry ){
             return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
         }
 
-        // next verify hash to make sure the data has not been tampered with.
-        if( $data !== $AUTH->get_hash($user, $key, $expiry) ){
+        $expected = $AUTH->get_hash($user, $key, $expiry);
+        if( !hash_equals($expected, $data) ){
             return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
         }
 
-        // get the user with this activation key
-        $rs = $DB->select( K_TBL_USERS, array('id', 'name', 'email'), "name='" . $DB->sanitize( $user )."' AND password_reset_key='".$DB->sanitize( $key )."'" );
-        if( !count($rs) ){
+        $rs = $DB->select( K_TBL_USERS, array('id', 'name', 'email', 'disabled'), "name='" . $DB->sanitize( $user )."' AND password_reset_key='".$DB->sanitize( $key )."'" );
+        if( !count($rs) || !empty($rs[0]['disabled']) ){
             return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
         }
-        else{
-            $id = $rs[0]['id'];
-            $name = $rs[0]['name'];
-            $to = $rs[0]['email'];
 
-            // generate a new password for the user
-            $password = $FUNCS->generate_key( 12 );
-            $hash = $AUTH->hasher->HashPassword( $password );
+        return $rs[0];
+    }
 
-            // update record
-            $rs = $DB->update( K_TBL_USERS, array('password'=>$hash, 'password_reset_key'=>''), "id='" . $DB->sanitize( $id ). "'" );
-            if( $rs==-1 ) die( "ERROR: Unable to update K_TBL_USERS" );
+    function reset_password( $raw_data, $new_pwd, $confirm_pwd ){
+        global $FUNCS, $DB, $AUTH;
 
-            // send the new password to the user
-            $subject = $FUNCS->t( 'reset_email_subject' );
-
-            $msg = $FUNCS->t( 'reset_email_msg_0' ) . ": \r\n";
-            $msg .= K_SITE_URL . "\r\n";
-            $msg .= $FUNCS->t( 'user_name' ) .': ' . $name . "\r\n\r\n";
-            $msg .= $FUNCS->t( 'new_password' ) .': ' . $password . "\r\n\r\n";
-            $msg .= $FUNCS->t( 'reset_email_msg_1' ) . "\r\n";
-
-            $from = K_EMAIL_FROM;
-
-            $headers = array();
-            $headers['MIME-Version']='1.0';
-            $headers['Content-Type']='text/plain; charset='.K_CHARSET;
-            $rs = $FUNCS->send_mail( $from, $to, $subject, $msg, $headers );
-            if( !$rs ){
-                return $FUNCS->raise_error( $FUNCS->t( 'email_failed' ) );
-            }
+        $verified = verify_reset_token( $raw_data );
+        if( $FUNCS->is_error($verified) ){
+            return $verified;
         }
 
+        $new_pwd = trim( (string)$new_pwd );
+        $confirm_pwd = trim( (string)$confirm_pwd );
+        $minLen = defined('K_MIN_PASSWORD_LEN') ? max(8, (int)K_MIN_PASSWORD_LEN) : 8;
+        if( strlen($new_pwd) < $minLen ){
+            return $FUNCS->raise_error( 'Password must be at least ' . $minLen . ' characters long.' );
+        }
+        if( $new_pwd !== $confirm_pwd ){
+            return $FUNCS->raise_error( 'Passwords do not match.' );
+        }
+
+        $id = (int)$verified['id'];
+        $hash = $AUTH->hasher->HashPassword( $new_pwd );
+
+        $rs = $DB->update( K_TBL_USERS, array('password'=>$hash, 'password_reset_key'=>''), "id='" . $id . "'" );
+        if( $rs==-1 ) die( "ERROR: Unable to update K_TBL_USERS" );
+
+        $AUTH->revoke_user_sessions( $id );
+        return true;
+    }
+
+    function render_reset_confirmation_form( $tokenData, array $targetUser = array(), string $errMsg = '' ){
+        global $FUNCS;
+        echo $FUNCS->render( 'reset_password', $tokenData, $targetUser, $errMsg );
     }
 
     function show_form( $msg, $msg_class, $msgonly=0 ){

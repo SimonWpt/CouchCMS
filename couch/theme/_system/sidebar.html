@@ -2,17 +2,7 @@
     <cms:admin_menuitems depth='1'>
         <cms:if k_menu_is_header>
 
-            <cms:set is_menu_collapsed = '0' />
-            <cms:php>
-                // read 'collapse' state of menu-groups from cookie
-                global $CTX, $k_collapsed_groups;
-
-                if( !is_array($k_collapsed_groups) ){ $k_collapsed_groups = isset( $_COOKIE['collapsed_groups'] ) ? explode( ',', $_COOKIE['collapsed_groups'] ) : array(); }
-
-                if( in_array('<cms:show k_menu_name />', $k_collapsed_groups) ){
-                    $CTX->set( 'is_menu_collapsed', '1', $scope='parent' );
-                }
-            </cms:php>
+            <cms:set is_menu_collapsed = "<cms:admin_is_menu_collapsed k_menu_name />" />
 
             <li class="nav-heading<cms:if is_menu_collapsed> collapsed</cms:if>">
                 <button class="nav-heading-toggle" data-id="<cms:show k_menu_name />" type="button">

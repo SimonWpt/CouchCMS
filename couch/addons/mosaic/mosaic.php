@@ -219,12 +219,9 @@
                             $tpls = array();
                             $page_ids = trim( implode(',', $rows) );
                             $sql = "SELECT id, template_id FROM ".K_TBL_PAGES." WHERE id IN (".$page_ids.")";
-                            $rs = @mysql_query( $sql, $DB->conn );
-                            if( $rs ){
-                                while( $rec = mysql_fetch_row($rs) ) {
-                                    $tpls[$rec[0]] = $rec[1];
-                                }
-                                mysql_free_result( $rs );
+                            $recRows = $DB->raw_select_rows( $sql );
+                            foreach( $recRows as $rec ){
+                                $tpls[$rec[0]] = $rec[1];
                             }
 
                             $tmp = array();
@@ -363,14 +360,10 @@
             $sql .= "WHERE r.pid = '".$pid."' AND r.fid = '".$fid."' AND t.deleted = '0'\r\n";
             $sql .= "ORDER BY r.weight asc\r\n";
 
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $rows = $DB->raw_select_rows( $sql );
 
             $this->items_selected = array();
-            while( $row=mysql_fetch_row($result) ){
+            foreach( $rows as $row ){
                 $this->items_selected[] = $row[0];
             }
         }
@@ -403,9 +396,29 @@
                 }
             }
 
+            $schema = $this->_get_schema();
+            $allowed_tpl_ids = array();
+            if( is_array($schema) ){
+                foreach( $schema as $tile ){
+                    if( !empty($tile['tpl_id']) ){
+                        $allowed_tpl_ids[] = (int)$tile['tpl_id'];
+                    }
+                }
+            }
+
             $arr_posted = array();
+            $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
             for( $x=0; $x<count($data); $x++ ){
-                if( $FUNCS->is_non_zero_natural($data[$x]['pid']) ) $arr_posted[]= $data[$x]['pid'];
+                if( isset($data[$x]['pid']) && $FUNCS->is_non_zero_natural($data[$x]['pid']) ){
+                    $tile_pid = (int)$data[$x]['pid'];
+                    if( count($allowed_tpl_ids) ){
+                        global $DB;
+                        $rs = $DB->select( K_TBL_PAGES, array('id', 'template_id', 'access_level'), "id='".$tile_pid."'" );
+                        if( count($rs) && in_array((int)$rs[0]['template_id'], $allowed_tpl_ids, true) && (int)$rs[0]['access_level'] <= $user_level ){
+                            $arr_posted[] = $tile_pid;
+                        }
+                    }
+                }
             }
 
             $this->items_deleted = array_diff( $this->items_selected, $arr_posted );
@@ -521,14 +534,10 @@
             }
             else{
                 // decrease ref_count of all child pages
-                $sql = "UPDATE ". K_TBL_PAGES." p\r\n";
-                $sql .= "INNER JOIN ".K_TBL_RELATIONS." r\r\n";
-                $sql .= "ON (p.id = r.cid)\r\n";
-                $sql .= "SET p.ref_count = p.ref_count - 1\r\n";
-                $sql .= "WHERE r.pid='". $DB->sanitize( $page_id ) ."' AND r.fid='".$this->id."'";
+                $sql = "UPDATE ". K_TBL_PAGES." SET ref_count = ref_count - 1 WHERE id IN (SELECT r.cid FROM ".K_TBL_RELATIONS." r WHERE r.pid='". $DB->sanitize( $page_id ) ."' AND r.fid='".$this->id."')";
 
                 $DB->_query( $sql );
-                $rs = $DB->rows_affected = mysql_affected_rows( $DB->conn );
+                $rs = $DB->rows_affected;
                 if( $rs==-1 ) die( "ERROR: Mosaic unable to update ref_count in K_TBL_PAGES" );
 
                 // Remove all records from the relation table for the page being deleted
@@ -582,14 +591,10 @@
             $sql .= "WHERE r.pid = '".$pid."' AND r.fid = '".$fid."' AND t.deleted = '0'\r\n";
             $sql .= "ORDER BY r.weight asc\r\n";
 
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $rows = $DB->raw_select_rows( $sql );
 
             $arr_recs = array();
-            while( $row=mysql_fetch_row($result) ){
+            foreach( $rows as $row ){
                 $arr_recs[] = $row[0];
             }
 
@@ -606,7 +611,7 @@
             $sql = "UPDATE " . K_TBL_PAGES . " SET ref_count = ref_count ".$op." 1, status = ".K_MOSAIC_STATUS_DEFAULT." WHERE id='". $DB->sanitize( $cid ) ."'";
 
             $DB->_query( $sql );
-            $rs = $DB->rows_affected = mysql_affected_rows( $DB->conn );
+            $rs = $DB->rows_affected;
             if( $rs==-1 ) die( "ERROR: Mosaic unable to update ref_count in K_TBL_PAGES" );
         }
 
@@ -805,13 +810,8 @@
                 $sql = $arr_sql[$x];
                 $GC->log( $pid . ":\r\n ".$sql );
 
-                $result = @mysql_query( $sql, $DB->conn );
-                if( !$result ){
-                    $GC->log( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-                    return; // error in query
-                }
-
-                while( $row=mysql_fetch_assoc($result) ){
+                $rows = $DB->raw_select( $sql );
+                foreach( $rows as $row ){
                     if( $x==1 ){
                         // remove template along with the fields and folders defined for it
                         $DB->delete( K_TBL_FIELDS, "template_id='" . $DB->sanitize( $row['id'] ). "'" );
@@ -882,7 +882,7 @@
                 'name'=>'delete_tile',
                 'path'=>'delete_tile/{:nonce}/{:fid}',
                 'constraints'=>array(
-                    'nonce'=>'([a-fA-F0-9]{32})',
+                    'nonce'=>'([a-fA-F0-9]{64})',
                     'fid'=>'([1-9]\d*)',
                 ),
                 'include_file'=>K_ADDONS_DIR.'mosaic/mosaic.php',
@@ -892,6 +892,14 @@
             $FUNCS->register_route( 'mosaic', $route );
         }
 
+        static function render_created_tile_handler( $params, $node ){
+            global $CTX, $PAGE, $FUNCS;
+            $link = $FUNCS->generate_route( $PAGE->tpl_name, 'edit_view', array('nonce'=>$FUNCS->create_nonce('edit_page_'.$PAGE->id), 'id'=>$PAGE->id) );
+            $CTX->set( 'update_link', $link );
+            $CTX->set_object( 'k_bound_page', $PAGE, 'global' );
+            return KMosaic::_get_default_content( $PAGE->tpl_id, 1 );
+        }
+
     }// end class
 
     // Register
@@ -899,6 +907,7 @@
     $FUNCS->register_tag( 'mosaic', array('KMosaic', 'tag_handler'), 1, 0 ); // The helper 'shim' tag that helps create the above UDF
     $FUNCS->register_tag( 'tile', array('KMosaic', 'tile_handler') );
     $FUNCS->register_tag( 'show_mosaic', array('KMosaic', 'show_handler'), 1, 1 ); // The helper tag that shows the variables via CTX
+    $FUNCS->register_tag( 'mosaic_render_created_tile', array('KMosaic', 'render_created_tile_handler'), 1, 0 );
     $FUNCS->add_event_listener( 'register_renderables',  array('KMosaic', 'register_renderables') );
     $FUNCS->add_event_listener( 'register_gc_jobs',  array('KMosaic', 'register_gc_jobs') );
 

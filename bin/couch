@@ -1,0 +1,302 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use CouchCMS\Domain\AccessLevel;
+use CouchCMS\Security\PasswordHasher;
+use CouchCMS\Storage\Filesystem\ContentFileStore;
+use CouchCMS\Storage\Filesystem\ContentSyncService;
+use CouchCMS\Storage\Migration\MysqlToHybridMigrator;
+use CouchCMS\Storage\Sqlite\LegacyDatabaseBridge;
+use CouchCMS\Storage\Sqlite\SqliteConnection;
+use CouchCMS\Storage\Sqlite\SqliteIndexRepository;
+use CouchCMS\Version;
+use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\InputArgument;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Output\OutputInterface;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$rootDir = dirname(__DIR__);
+$defaultDb = $rootDir . '/storage/database/couch.sqlite';
+$defaultContent = $rootDir . '/content';
+
+$makeContext = static function (string $dbPath, string $contentDir): array {
+    $conn = new SqliteConnection($dbPath);
+    $bridge = new LegacyDatabaseBridge($dbPath, $conn);
+    $fileStore = new ContentFileStore($contentDir);
+    $indexRepo = new SqliteIndexRepository($conn);
+    $syncService = new ContentSyncService($fileStore, $indexRepo);
+
+    return [$conn, $bridge, $fileStore, $indexRepo, $syncService];
+};
+
+$app = new Application('CouchCMS CLI', Version::COUCH_VERSION);
+
+// 1. install
+$app->register('install')
+    ->setDescription('Initialize hybrid SQLite WAL database schema and create super-admin account')
+    ->addOption('admin-user', null, InputOption::VALUE_REQUIRED, 'Admin username', 'admin')
+    ->addOption('admin-email', null, InputOption::VALUE_REQUIRED, 'Admin email', 'admin@localhost.localdomain')
+    ->addOption('admin-password', null, InputOption::VALUE_REQUIRED, 'Admin password')
+    ->addOption('db', null, InputOption::VALUE_REQUIRED, 'SQLite database path', $defaultDb)
+    ->addOption('content', null, InputOption::VALUE_REQUIRED, 'Content directory', $defaultContent)
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext): int {
+        $dbPath = (string) $input->getOption('db');
+        $contentDir = (string) $input->getOption('content');
+        [$conn, $bridge] = $makeContext($dbPath, $contentDir);
+
+        $bridge->installLegacySchema();
+        $pdo = $conn->pdo();
+
+        $username = trim((string) $input->getOption('admin-user'));
+        $email = trim((string) $input->getOption('admin-email'));
+        $password = (string) ($input->getOption('admin-password') ?? '');
+        if ($password === '') {
+            $password = bin2hex(random_bytes(12));
+            $output->writeln('<comment>Generated admin password: ' . $password . '</comment>');
+        }
+
+        $hash = new PasswordHasher()->hash($password);
+        $now = gmdate('Y-m-d H:i:s');
+
+        $conn->transaction(static function (PDO $p) use ($username, $email, $hash, $now): void {
+            $p->prepare("INSERT OR REPLACE INTO couch_settings (k_key, k_value) VALUES ('k_couch_version', :v)")
+                ->execute([':v' => Version::COUCH_VERSION]);
+
+            $stmt = $p->prepare('SELECT id FROM couch_users WHERE name = :n');
+            $stmt->execute([':n' => $username]);
+            if ($stmt->fetchColumn() === false) {
+                $p->prepare(
+                    'INSERT INTO couch_users (name, title, password, email, registration_date, access_level, disabled, system) VALUES (:n, :t, :pw, :em, :dt, 10, 0, 1)',
+                )->execute([':n' => $username, ':t' => $username, ':pw' => $hash, ':em' => $email, ':dt' => $now]);
+            }
+        });
+
+        $output->writeln('<info>CouchCMS hybrid storage initialized cleanly at ' . $dbPath . '</info>');
+
+        return Command::SUCCESS;
+    });
+
+// 2. migrate:mysql-to-flatfile
+$app->register('migrate:mysql-to-flatfile')
+    ->setDescription('Migrate a legacy MySQL/MariaDB CouchCMS database to content/ + SQLite WAL')
+    ->addOption('dsn', null, InputOption::VALUE_REQUIRED, 'MySQL PDO DSN, e.g. mysql:host=db;dbname=db;charset=utf8mb4')
+    ->addOption('user', null, InputOption::VALUE_REQUIRED, 'MySQL username', 'db')
+    ->addOption('password', null, InputOption::VALUE_OPTIONAL, 'MySQL password', 'db')
+    ->addOption('prefix', null, InputOption::VALUE_OPTIONAL, 'Table prefix', '')
+    ->addOption('db', null, InputOption::VALUE_REQUIRED, 'Target SQLite database path', $defaultDb)
+    ->addOption('content', null, InputOption::VALUE_REQUIRED, 'Target content directory', $defaultContent)
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext): int {
+        $dsn = (string) ($input->getOption('dsn') ?? '');
+        if ($dsn === '') {
+            $output->writeln('<error>Missing required --dsn option.</error>');
+
+            return Command::FAILURE;
+        }
+
+        $mysql = new PDO(
+            $dsn,
+            (string) $input->getOption('user'),
+            (string) ($input->getOption('password') ?? ''),
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+        );
+
+        [, $bridge, , , $syncService] = $makeContext((string) $input->getOption('db'), (string) $input->getOption('content'));
+        $migrator = new MysqlToHybridMigrator($bridge, $syncService);
+        $stats = $migrator->migrateFromPdo($mysql, (string) ($input->getOption('prefix') ?? ''));
+
+        $output->writeln(sprintf(
+            '<info>Migration complete:</info> %d templates, %d pages, %d users, %d comments, %d relations.',
+            $stats['templates'],
+            $stats['pages'],
+            $stats['users'],
+            $stats['comments'],
+            $stats['relations'],
+        ));
+
+        return Command::SUCCESS;
+    });
+
+// 3. index:sync & 4. index:rebuild
+$app->register('index:sync')
+    ->setDescription('Incrementally synchronize content/ filesystem edits into SQLite & FTS5 indexes')
+    ->addOption('db', null, InputOption::VALUE_REQUIRED, 'SQLite database path', $defaultDb)
+    ->addOption('content', null, InputOption::VALUE_REQUIRED, 'Content directory', $defaultContent)
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext): int {
+        [$conn, $bridge, , , $syncService] = $makeContext((string) $input->getOption('db'), (string) $input->getOption('content'));
+        $bridge->installLegacySchema();
+        $stats = $syncService->syncAll();
+        $output->writeln(sprintf('<info>Sync complete:</info> %d indexed, %d unchanged, %d deleted.', $stats['indexed'], $stats['unchanged'], $stats['deleted']));
+
+        return Command::SUCCESS;
+    });
+
+$app->register('index:rebuild')
+    ->setDescription('Force rebuild of all SQLite & FTS5 search indexes from content/')
+    ->addOption('db', null, InputOption::VALUE_REQUIRED, 'SQLite database path', $defaultDb)
+    ->addOption('content', null, InputOption::VALUE_REQUIRED, 'Content directory', $defaultContent)
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext): int {
+        [$conn, $bridge, , , $syncService] = $makeContext((string) $input->getOption('db'), (string) $input->getOption('content'));
+        $bridge->installLegacySchema();
+        $conn->transaction(static function (PDO $pdo): void {
+            $pdo->exec('DELETE FROM pages_fts');
+            $pdo->exec('DELETE FROM field_index_text');
+            $pdo->exec('DELETE FROM field_index_numeric');
+            $pdo->exec('DELETE FROM pages_index');
+        });
+        $stats = $syncService->syncAll();
+        $output->writeln(sprintf('<info>Rebuild complete:</info> %d pages indexed.', $stats['indexed']));
+
+        return Command::SUCCESS;
+    });
+
+// 5. dump:export
+$app->register('dump:export')
+    ->setDescription('Export database state to a safe JSON snapshot file')
+    ->addArgument('file', InputArgument::REQUIRED, 'Destination JSON file path')
+    ->addOption('db', null, InputOption::VALUE_REQUIRED, 'SQLite database path', $defaultDb)
+    ->addOption('content', null, InputOption::VALUE_REQUIRED, 'Content directory', $defaultContent)
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext): int {
+        [, $bridge] = $makeContext((string) $input->getOption('db'), (string) $input->getOption('content'));
+        $tables = ['couch_templates', 'couch_fields', 'couch_pages', 'couch_folders', 'couch_users', 'couch_levels', 'couch_settings', 'couch_data_text', 'couch_data_numeric', 'couch_fulltext', 'couch_comments', 'couch_relations', 'couch_attachments', 'couch_sub_templates'];
+        $payload = [
+            'version' => Version::COUCH_VERSION,
+            'exported_at' => gmdate('c'),
+            'tables' => $bridge->exportTables($tables),
+        ];
+        file_put_contents((string) $input->getArgument('file'), json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        $output->writeln('<info>Snapshot exported to ' . (string) $input->getArgument('file') . '</info>');
+
+        return Command::SUCCESS;
+    });
+
+// 6. dump:import
+$app->register('dump:import')
+    ->setDescription('Restore database state atomically from a JSON snapshot file')
+    ->addArgument('file', InputArgument::REQUIRED, 'Source JSON file path')
+    ->addOption('db', null, InputOption::VALUE_REQUIRED, 'SQLite database path', $defaultDb)
+    ->addOption('content', null, InputOption::VALUE_REQUIRED, 'Content directory', $defaultContent)
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext): int {
+        [, $bridge] = $makeContext((string) $input->getOption('db'), (string) $input->getOption('content'));
+        $bridge->installLegacySchema();
+        $raw = file_get_contents((string) $input->getArgument('file'));
+        if ($raw === false) {
+            $output->writeln('<error>Unable to read dump file.</error>');
+
+            return Command::FAILURE;
+        }
+        $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($decoded) || !is_array($decoded['tables'] ?? null)) {
+            $output->writeln('<error>Invalid snapshot format.</error>');
+
+            return Command::FAILURE;
+        }
+        $bridge->restoreTables($decoded['tables']);
+        $output->writeln('<info>Snapshot restored atomically.</info>');
+
+        return Command::SUCCESS;
+    });
+
+// 7. user:create
+$app->register('user:create')
+    ->setDescription('Create a CMS user with Argon2id password hashing')
+    ->addArgument('username', InputArgument::REQUIRED, 'Username')
+    ->addArgument('email', InputArgument::REQUIRED, 'Email address')
+    ->addArgument('password', InputArgument::REQUIRED, 'Plaintext password')
+    ->addOption('level', null, InputOption::VALUE_REQUIRED, 'Access level (10=superadmin, 7=admin, 2=user)', '7')
+    ->addOption('db', null, InputOption::VALUE_REQUIRED, 'SQLite database path', $defaultDb)
+    ->addOption('content', null, InputOption::VALUE_REQUIRED, 'Content directory', $defaultContent)
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext): int {
+        [$conn, $bridge] = $makeContext((string) $input->getOption('db'), (string) $input->getOption('content'));
+        $bridge->installLegacySchema();
+        $level = AccessLevel::fromRaw((int) $input->getOption('level'))->value;
+        $hash = new PasswordHasher()->hash((string) $input->getArgument('password'));
+
+        $stmt = $conn->pdo()->prepare(
+            'INSERT INTO couch_users (name, title, password, email, registration_date, access_level, disabled, system) VALUES (:n, :t, :pw, :em, :dt, :lvl, 0, 0)',
+        );
+        $stmt->execute([
+            ':n' => (string) $input->getArgument('username'),
+            ':t' => (string) $input->getArgument('username'),
+            ':pw' => $hash,
+            ':em' => (string) $input->getArgument('email'),
+            ':dt' => gmdate('Y-m-d H:i:s'),
+            ':lvl' => $level,
+        ]);
+
+        $output->writeln('<info>Created user ' . (string) $input->getArgument('username') . ' (level ' . $level . ').</info>');
+
+        return Command::SUCCESS;
+    });
+
+// 8. export:static
+$app->register('export:static')
+    ->setDescription('Export public pages and a client-side JSON search index into a static bundle')
+    ->addArgument('out', InputArgument::OPTIONAL, 'Output directory', $rootDir . '/public/static')
+    ->addOption('db', null, InputOption::VALUE_REQUIRED, 'SQLite database path', $defaultDb)
+    ->addOption('content', null, InputOption::VALUE_REQUIRED, 'Content directory', $defaultContent)
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext): int {
+        $outDir = rtrim((string) $input->getArgument('out'), '/');
+        if (!is_dir($outDir) && !@mkdir($outDir, 0o750, true)) {
+            $output->writeln('<error>Unable to create static output directory.</error>');
+
+            return Command::FAILURE;
+        }
+
+        [, $bridge, $fileStore, $indexRepo, $syncService] = $makeContext((string) $input->getOption('db'), (string) $input->getOption('content'));
+        $bridge->installLegacySchema();
+        (void) $syncService->syncAll();
+
+        $searchItems = [];
+        $count = 0;
+
+        foreach ($fileStore->listTemplates() as $tpl) {
+            $res = $indexRepo->queryPages($tpl, AccessLevel::Anonymous->value, null, [], 'publish_date', 'DESC', 1000, 0);
+            $tplOutDir = $outDir . '/' . $tpl;
+            if (!is_dir($tplOutDir)) {
+                mkdir($tplOutDir, 0o750, true);
+            }
+
+            foreach ($res['rows'] as $row) {
+                $slug = (string) ($row['slug'] ?? '');
+                $page = $fileStore->loadPage($tpl, $slug);
+                if ($page === null) {
+                    continue;
+                }
+
+                $body = '';
+                foreach ($page->fields as $fname => $fval) {
+                    if (is_string($fval)) {
+                        $body .= '<section data-field="' . htmlspecialchars($fname, ENT_QUOTES, 'UTF-8') . '">' . $fval . "</section>\n";
+                    }
+                }
+
+                $html = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>"
+                    . htmlspecialchars($page->title, ENT_QUOTES, 'UTF-8')
+                    . "</title></head><body><h1>"
+                    . htmlspecialchars($page->title, ENT_QUOTES, 'UTF-8')
+                    . "</h1>\n{$body}</body></html>\n";
+
+                file_put_contents($tplOutDir . '/' . $slug . '.html', $html);
+                $searchItems[] = [
+                    'template' => $tpl,
+                    'slug' => $slug,
+                    'title' => $page->title,
+                    'url' => '/' . $tpl . '/' . $slug . '.html',
+                ];
+                ++$count;
+            }
+        }
+
+        file_put_contents($outDir . '/search-index.json', json_encode($searchItems, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $output->writeln(sprintf('<info>Exported %d static pages and search-index.json to %s</info>', $count, $outDir));
+
+        return Command::SUCCESS;
+    });
+
+$app->run();

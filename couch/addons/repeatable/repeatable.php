@@ -537,29 +537,38 @@
 
             // rearrange posted rows
             //$data = is_array( $post_val ) ? $FUNCS->sanitize_deep( $post_val ) : array();
-            $data = is_array( $post_val ) ? $post_val : array(); // was messing up no_xss_check. Individual fields will do this anyway.
+            $data = is_array( $post_val ) ? $post_val : array(); // Individual fields sanitize according to trust_mode.
+            $max_rows = ( isset($this->max_rows) && (int)$this->max_rows > 0 ) ? (int)$this->max_rows : 100;
             if( count($data) ){
                 $sort_field = '_f_'.$this->name.'_sortorder';
-                if( strlen(trim($_POST[$sort_field])) ){
-                    $arr_sort = array_map( "trim", explode( ',', $_POST[$sort_field] ) );
+                if( isset($_POST[$sort_field]) && strlen(trim((string)$_POST[$sort_field])) ){
+                    $arr_sort = array_unique( array_map( "trim", explode( ',', (string)$_POST[$sort_field] ) ) );
                     $tmp = array(); $x = 0;
                     foreach( $arr_sort as $pos ){
                         if( is_numeric($pos) && isset($data[$pos]) ){
                             $tmp[$x++] = $data[$pos];
+                            if( $x >= $max_rows ) break;
                         }
                     }
                     $data = $tmp;
                 }
                 else{
                     $set_explictly = 1; // as direct params of cms:db_persist
+                    if( count($data) > $max_rows ){
+                        $data = array_slice( $data, 0, $max_rows );
+                    }
                 }
             }
 
-            // dynamic params
+            // dynamic params + propagate parent trust_mode to every nested cell
             for( $y=0; $y<count($this->cells); $y++ ){
                 $c = &$this->cells[$y];
                 $c->resolve_dynamic_params();
                 $c->simple_mode = $this->simple_mode;
+                $c->trust_mode = (int)$this->trust_mode;
+                if( $c->trust_mode === 0 ){
+                    $c->no_xss_check = 0;
+                }
                 unset( $c );
             }
 

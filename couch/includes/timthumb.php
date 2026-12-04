@@ -225,8 +225,8 @@ function k_resize_image( $src, $dest=0, $new_width=0, $new_height=0, $zoom_crop=
         // output image to browser based on mime type
         save_image($mime_type, $canvas, $dest, $quality);
 
-        // remove image from memory
-        imagedestroy($canvas);
+        // release GdImage reference (imagedestroy is deprecated in PHP 8.5)
+        unset($canvas);
 
         return $thumb_name;
 

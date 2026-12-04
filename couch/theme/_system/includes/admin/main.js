@@ -20,30 +20,29 @@ COUCH.addLeaveListener = function() {
         var form = COUCH.el.$content.find( "#k_admin_frm" );
         if( form.length ){
             COUCH.updateRichTextContent();
-            var orig_data = form.find( ":input:not(.ckeditorx)" ).serialize();
+            var orig_data = form.find( ":input" ).serialize();
 
             form.on( "submit", function() {
+                COUCH.updateRichTextContent();
                 window.onbeforeunload = null;
             });
 
             window.onbeforeunload = function() {
                 COUCH.updateRichTextContent();
-                var cur_data = form.find( ":input:not(.ckeditorx)" ).serialize();
+                var cur_data = form.find( ":input" ).serialize();
 
-                var ckeditor_dirty;
-                if ( window.CKEDITOR ) {
-                    var key, obj;
-
-                    for ( key in CKEDITOR.instances ) {
-                        obj = CKEDITOR.instances[ key ];
-                        if( obj.checkDirty() ){
-                            ckeditor_dirty = 1;
+                var quill_dirty = false;
+                if ( COUCH.quillInstances ) {
+                    for ( var id in COUCH.quillInstances ) {
+                        var ta = document.getElementById( id );
+                        if ( ta && ta.dataset.kDirty === "1" ) {
+                            quill_dirty = true;
                             break;
                         }
                     }
                 }
 
-                if ( orig_data !== cur_data || ckeditor_dirty ) return COUCH.lang.leave;
+                if ( orig_data !== cur_data || quill_dirty ) return COUCH.lang.leave;
             };
         }
     });
@@ -182,22 +181,79 @@ COUCH.browseChooseFile = function( $button, file ) {
 };
 
 /**
- * Close callback for KCFinder file manager modal
+ * Quill richtext editor registry and helpers
  */
-COUCH.browseKCFinderClose = function() {
-    window.KCFinder = null;
-};
+COUCH.quillInstances = COUCH.quillInstances || {};
 
-/**
- * Open callback for KCFinder file manager modal
- */
-COUCH.browseKCFinderOpen = function() {
-    var $this = $( this.st.el );  // this is $.magnificPopup.instance
-    window.KCFinder = {
-        callBack: function( file ) {
-            COUCH.browseChooseFile( $this, file );
+COUCH.initQuill = function( textareaId ) {
+    var textarea = document.getElementById( textareaId );
+    var container = document.getElementById( textareaId + "_quill" );
+    if ( !textarea || !container || !window.Quill || COUCH.quillInstances[ textareaId ] ) {
+        return;
+    }
+
+    var config = {};
+    try {
+        config = JSON.parse( textarea.getAttribute( "data-k-quill" ) || "{}" );
+    } catch ( e ) {}
+
+    var quill = new window.Quill( container, {
+        theme: "snow",
+        modules: {
+            toolbar: {
+                container: config.toolbar || [ [ "bold", "italic", "underline" ], [ "link" ], [ "clean" ] ],
+                handlers: config.browseUrl ? {
+                    image: function() {
+                        COUCH._activeQuillTarget = { quill: quill, range: quill.getSelection( true ) };
+                        $.magnificPopup.open({
+                            items: { src: config.browseUrl },
+                            type: "iframe",
+                            closeOnBgClick: false
+                        });
+                    }
+                } : {}
+            }
         }
-    };
+    });
+
+    if ( config.rtl ) {
+        quill.format( "direction", "rtl" );
+        quill.format( "align", "right" );
+    }
+
+    if ( textarea.value ) {
+        quill.clipboard.dangerouslyPasteHTML( textarea.value );
+    }
+
+    textarea.dataset.kDirty = "0";
+    quill.on( "text-change", function( delta, oldDelta, source ) {
+        if ( source === "user" ) {
+            textarea.dataset.kDirty = "1";
+        }
+        var html = quill.getSemanticHTML ? quill.getSemanticHTML() : quill.root.innerHTML;
+        if ( quill.getText().trim() === "" && !quill.root.querySelector( "img,video,iframe" ) ) {
+            html = "";
+        }
+        textarea.value = html;
+    });
+
+    COUCH.quillInstances[ textareaId ] = quill;
+
+    if ( !COUCH._quillMessageBound ) {
+        COUCH._quillMessageBound = true;
+        window.addEventListener( "message", function( ev ) {
+            if ( ev.origin !== window.location.origin || !ev.data || ev.data.type !== "couch_media_selected" ) {
+                return;
+            }
+            if ( COUCH._activeQuillTarget && COUCH._activeQuillTarget.quill && ev.data.url ) {
+                var target = COUCH._activeQuillTarget;
+                var idx = target.range ? target.range.index : target.quill.getLength();
+                target.quill.insertEmbed( idx, "image", ev.data.url, "user" );
+                COUCH._activeQuillTarget = null;
+                $.magnificPopup.close();
+            }
+        });
+    }
 };
 
 /**
@@ -723,13 +779,19 @@ COUCH.toggleSidebar = $.debounce(function() {
  * Update rich text form content
  */
 COUCH.updateRichTextContent = function() {
-    if ( window.CKEDITOR ) {
-        var key, obj;
-
-        for ( key in CKEDITOR.instances ) {
-            obj = CKEDITOR.instances[ key ];
-
-            if ( CKEDITOR.instances.hasOwnProperty( key ) ) obj.updateElement();
+    if ( COUCH.quillInstances ) {
+        for ( var id in COUCH.quillInstances ) {
+            if ( Object.prototype.hasOwnProperty.call( COUCH.quillInstances, id ) ) {
+                var quill = COUCH.quillInstances[ id ];
+                var textarea = document.getElementById( id );
+                if ( quill && textarea ) {
+                    var html = quill.getSemanticHTML ? quill.getSemanticHTML() : quill.root.innerHTML;
+                    if ( quill.getText().trim() === "" && !quill.root.querySelector( "img,video,iframe" ) ) {
+                        html = "";
+                    }
+                    textarea.value = html;
+                }
+            }
         }
     }
 

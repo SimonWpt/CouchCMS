@@ -2,7 +2,7 @@
     if ( !defined('K_COUCH_DIR') ) die(); // cannot be loaded directly
 
     define( 'K_CACHE_PB', '1' );
-    define( 'PB_CACHE_DIR', K_COUCH_DIR . 'cache/pb/' );
+    define( 'PB_CACHE_DIR', dirname(K_COUCH_DIR) . '/storage/cache/pb/' );
 
     class KPageBuilder extends KMosaic{
 
@@ -124,32 +124,28 @@
                     $arr_pages = $arr_tpls = array();
                     $page_ids = trim( implode(',', $rows) );
                     $sql = "SELECT id, template_id FROM ".K_TBL_PAGES." WHERE id IN (".$page_ids.")";
-                    $rs = @mysql_query( $sql, $DB->conn );
-                    if( $rs ){
-                        while( $rec = mysql_fetch_row($rs) ) {
+                    $pageRows = $DB->raw_select_rows( $sql );
+                    if( count($pageRows) ){
+                        foreach( $pageRows as $rec ){
                             $arr_pages[$rec[0]] = $rec[1];
                             if( !in_array($rec[1],$arr_tpls) ){
                                 $arr_tpls[] = $rec[1];
                             }
                         }
-                        mysql_free_result( $rs );
 
                         if( $node->name=='show_mosaic_ex' ){
                             $tpl_ids = trim( implode(',', $arr_tpls) );
                             $arr_tpls = array();
                             $sql = "SELECT id, name, custom_params FROM ".K_TBL_TEMPLATES." WHERE id IN (".$tpl_ids.")";
-                            $rs = @mysql_query( $sql, $DB->conn );
-                            if( $rs ){
-                                while( $rec = mysql_fetch_array($rs, MYSQL_ASSOC) ){
-                                    $custom_params=array();
-                                    if( strlen($rec['custom_params']) ){
-                                        $custom_params = $FUNCS->unserialize($rec['custom_params']);
-                                        if( !is_array($custom_params) ) $custom_params=array();
-                                    }
-                                    if( $custom_params['_tile_label']=='' ){ $custom_params['_tile_label']=$custom_params['_tile_name']; }
-                                    $arr_tpls[$rec['id']] = array( 'tpl_name'=>$rec['name'], 'tile_name'=>$custom_params['_tile_name'], 'tile_label'=>$custom_params['_tile_label'], 'tile_height'=>$custom_params['_pb_height'] );
+                            $tplRows = $DB->raw_select( $sql );
+                            foreach( $tplRows as $rec ){
+                                $custom_params=array();
+                                if( strlen((string)$rec['custom_params']) ){
+                                    $custom_params = $FUNCS->unserialize($rec['custom_params']);
+                                    if( !is_array($custom_params) ) $custom_params=array();
                                 }
-                                mysql_free_result( $rs );
+                                if( ($custom_params['_tile_label'] ?? '')=='' ){ $custom_params['_tile_label']=$custom_params['_tile_name'] ?? ''; }
+                                $arr_tpls[$rec['id']] = array( 'tpl_name'=>$rec['name'], 'tile_name'=>$custom_params['_tile_name'] ?? '', 'tile_label'=>$custom_params['_tile_label'], 'tile_height'=>$custom_params['_pb_height'] ?? '' );
                             }
                         }
                     }
@@ -318,19 +314,13 @@
             global $FUNCS, $DB;
 
             // decrease ref_count of all child pages
-            $sql = "UPDATE ". K_TBL_PAGES." p\r\n";
-            $sql .= "INNER JOIN ".K_TBL_RELATIONS." r\r\n";
-            $sql .= "ON (p.id = r.cid)\r\n";
-            $sql .= "SET p.ref_count = p.ref_count - 1\r\n";
-            $sql .= "WHERE ";
-            if( $page_id!=-1 ){
-                $sql .= "r.pid='". $DB->sanitize( $page_id ) ."' AND ";
-
-            }
-            $sql .= "r.fid='".$this->id."'";
+            $subWhere = ( $page_id != -1 )
+                ? "r.pid='". $DB->sanitize( $page_id ) ."' AND r.fid='".$this->id."'"
+                : "r.fid='".$this->id."'";
+            $sql = "UPDATE ". K_TBL_PAGES." SET ref_count = ref_count - 1 WHERE id IN (SELECT r.cid FROM ".K_TBL_RELATIONS." r WHERE ".$subWhere.")";
 
             $DB->_query( $sql );
-            $rs = $DB->rows_affected = mysql_affected_rows( $DB->conn );
+            $rs = $DB->rows_affected;
             if( $rs==-1 ) die( "ERROR: Mosaic unable to update ref_count in K_TBL_PAGES" );
 
             // Remove all records from the relation table for the page being deleted
@@ -476,7 +466,8 @@ EOS;
 
                         if( $file_time > $cache_invalidated_time ){
                             if( $link_only ){
-                                return K_ADMIN_URL . 'cache/pb/' . $cache_file_name . '?ver='.$file_time;
+                                // Always route iframe through authenticated show_tile endpoint rather than unauthenticated static cache URL
+                                return false;
                             }
                             else{
                                 $html = file_get_contents( $cache_file );
@@ -498,10 +489,8 @@ EOS;
             global $FUNCS;
 
             if( K_CACHE_PB ){
-                if( !file_exists(PB_CACHE_DIR) && file_exists(K_COUCH_DIR . 'cache/') && @is_writable(K_COUCH_DIR . 'cache/') ){
-                    $oldumask = umask(0);
-                    @mkdir( PB_CACHE_DIR, 0777 );
-                    umask( $oldumask );
+                if( !file_exists(PB_CACHE_DIR) ){
+                    @mkdir( PB_CACHE_DIR, 0750, true );
                 }
 
                 if( @is_writable(PB_CACHE_DIR) ){
@@ -678,7 +667,7 @@ EOS;
                     'include_file'=>K_ADDONS_DIR.'page-builder/edit-mosaic-ex2.php',
                     'path'=>'copy/{:nonce}/{:id}',
                     'constraints'=>array(
-                        'nonce'=>'([a-fA-F0-9]{32})',
+                        'nonce'=>'([a-fA-F0-9]{64})',
                         'id'=>'(([1-9]\d*)?)',
                     ),
                     'filters'=>'KMosaicAdminEx2::copy_page',
@@ -713,7 +702,7 @@ EOS;
                 'name'=>'show_tile',
                 'path'=>'show_tile/{:nonce}/{:pid}/{:tpl_id}',
                 'constraints'=>array(
-                    'nonce'=>'([a-fA-F0-9]{32})',
+                    'nonce'=>'([a-fA-F0-9]{64})',
                     'pid'=>'([1-9]\d*)',
                     'tpl_id'=>'([1-9]\d*)',
                 ),
@@ -741,7 +730,7 @@ EOS;
                 'name'=>'create_tile',
                 'path'=>'create_tile/{:nonce}/{:tpl_id}/{:page_id}',
                 'constraints'=>array(
-                    'nonce'=>'([a-fA-F0-9]{32})',
+                    'nonce'=>'([a-fA-F0-9]{64})',
                     'tpl_id'=>'([1-9]\d*)',
                     'page_id'=>'([1-9]\d*)',
                 ),
@@ -782,6 +771,15 @@ EOS;
             self::$tpls = $tpls;
         }
 
+        static function render_created_tile_handler( $params, $node ){
+            global $CTX, $PAGE, $FUNCS;
+            $route = ( $PAGE->tpl_type=='tile' ) ? 'edit_view' : 'edit_view_ex';
+            $link = $FUNCS->generate_route( $PAGE->tpl_name, $route, array('nonce'=>$FUNCS->create_nonce('edit_page_'.$PAGE->id), 'id'=>$PAGE->id) );
+            $CTX->set( 'update_link', $link );
+            $CTX->set_object( 'k_bound_page', $PAGE, 'global' );
+            return $FUNCS->render( 'pb_show_tile', 0 );
+        }
+
     }// end class
 
     // Register
@@ -790,6 +788,7 @@ EOS;
     $FUNCS->register_tag( 'section', array('KPageBuilder', 'section_handler') );
     $FUNCS->register_tag( 'show_mosaic_ex', array('KPageBuilder', 'show_handler'), 1, 1 ); // The helper tag that shows the variables via CTX
     $FUNCS->register_tag( 'show_pagebuilder', array('KPageBuilder', 'show_handler'), 1, 0 ); // shows tiles on the frontend
+    $FUNCS->register_tag( 'pb_render_created_tile', array('KPageBuilder', 'render_created_tile_handler'), 1, 0 );
     $FUNCS->add_event_listener( 'register_renderables',  array('KPageBuilder', 'register_renderables') );
     $FUNCS->add_event_listener( 'override_renderables', array('KPageBuilder', 'override_renderables') );
     $FUNCS->add_event_listener( 'alter_mosaic_form_fields',  array('KPageBuilder', 'alter_form_fields') );

@@ -763,7 +763,7 @@ class Securimage {
         break;
     }
 
-    imagedestroy($this->im);
+    $this->im = null;
   }
 
   /**

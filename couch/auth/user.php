@@ -142,15 +142,19 @@
                 }
             }
 
+            $createPwdDesc = isset($FUNCS->_t['new_password_create_msg'])
+                ? $FUNCS->t('new_password_create_msg')
+                : 'Leave blank to send the user a secure password-setup link by email.';
+
             $field_info = array(
                     'id' => -1,
                     'name' => 'k_password',
                     'label' => $FUNCS->t('new_password'),
-                    'k_desc' => $FUNCS->t('new_password_msg'),
+                    'k_desc' => ($this->id == -1) ? $createPwdDesc : $FUNCS->t('new_password_msg'),
                     'k_type' => 'password',
                     'hidden' => '0',
                     'data' => '',
-                    'required' => ($this->id == -1) ? '1' : '0',
+                    'required' => '0',
                     'validator' => 'min_len='.K_MIN_PASSWORD_LEN.'|max_len=64',
                     'system' => '0',
                     'module' => 'users',
@@ -165,7 +169,7 @@
                     'k_type' => 'password',
                     'hidden' => '0',
                     'data' => '',
-                    'required' => ($this->id == -1) ? '1' : '0',
+                    'required' => '0',
                     'validator' => 'matches_field=k_password',
                     'system' => '0',
                     'module' => 'users',
@@ -263,26 +267,44 @@
                 }
             }
             else{
-                // provision for frontend user account creation
+                // Cap created user access_level strictly below acting admin (unless super-admin), and disallow anonymous escalation
                 if( ($AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN) && ($level > K_ACCESS_LEVEL_AUTHENTICATED) ){
+                    die( "Cheating?!" );
+                }
+                if( $level > $AUTH->user->access_level ){
+                    die( "Cheating?!" );
+                }
+                if( ($AUTH->user->access_level < K_ACCESS_LEVEL_SUPER_ADMIN) && ($level >= $AUTH->user->access_level) ){
                     die( "Cheating?!" );
                 }
             }
 
-            // get hash of the password
-            if( $this->fields[5]->get_data() ){
-                $hash = $AUTH->hasher->HashPassword( trim($this->fields[5]->get_data()) );
+            // get hash of the password (or generate an unguessable placeholder + single-use invite token on blank create)
+            $hash = '';
+            $inviteKey = '';
+            $sendInviteEmail = false;
+            $rawPassword = trim( (string)$this->fields[5]->get_data() );
+            if( $rawPassword !== '' ){
+                $hash = $AUTH->hasher->HashPassword( $rawPassword );
+            }
+            elseif( $this->id == -1 ){
+                $hash = $AUTH->hasher->HashPassword( bin2hex(random_bytes(32)) );
+                $inviteKey = $FUNCS->generate_key( 32 );
+                $sendInviteEmail = true;
             }
 
             // If new user, create a record for it first.
             if( $this->id == -1 ){
-                $rs = $DB->insert( K_TBL_USERS, array(
-                                              'name'=>$name,
-                                              'password'=>$hash,
-                                              'registration_date'=>$FUNCS->get_current_desktop_time(),
-                                              'email'=>$email
-                                              )
-                         );
+                $insertData = array(
+                    'name'=>$name,
+                    'password'=>$hash,
+                    'registration_date'=>$FUNCS->get_current_desktop_time(),
+                    'email'=>$email,
+                );
+                if( $inviteKey !== '' ){
+                    $insertData['password_reset_key'] = $inviteKey;
+                }
+                $rs = $DB->insert( K_TBL_USERS, $insertData );
                 if( $rs!=1 ) die( "Failed to insert record for new page in K_TBL_USERS" );
 
                 $this->id = $DB->last_insert_id;
@@ -319,13 +341,24 @@
                         }
                     }
                     elseif( $name=='disabled' ){
-                        $arr_update['activation_key'] = ( !$prev_value ) ? $FUNCS->generate_key( 32 ) : '';
+                        if( !$prev_value ){
+                            $arr_update['activation_key'] = $FUNCS->generate_key( 32 );
+                            if( method_exists($FUNCS, 'set_setting') ){
+                                $FUNCS->set_setting( 'admin_disabled_user_' . (int)$this->id, '1' );
+                            }
+                        }
+                        else{
+                            $arr_update['activation_key'] = '';
+                            if( method_exists($FUNCS, 'set_setting') ){
+                                $FUNCS->set_setting( 'admin_disabled_user_' . (int)$this->id, '' );
+                            }
+                        }
                     }
                 }
                 unset( $f );
             }
             // add password
-            if( $hash ){
+            if( !empty($hash) ){
                 $arr_update['password'] = $hash;
             }
 
@@ -344,6 +377,17 @@
             if( $errors ){ $DB->rollback(); return $errors; }
 
             $DB->commit();
+
+            if( $sendInviteEmail && empty($this->disabled) ){
+                $mailRes = $AUTH->send_password_setup_email( $this, 172800, true );
+                if( $FUNCS->is_error($mailRes) || $mailRes === false ){
+                    error_log( 'CouchCMS: Failed to send password setup invite email to user ' . $this->name );
+                }
+            }
+
+            if( !empty($hash) || (!empty($arr_update['disabled'])) ){
+                $AUTH->revoke_user_sessions( (int)$this->id );
+            }
 
             if( !($this->id == $AUTH->user->id) ){
                 $this->access_level = (int)$this->fields[3]->get_data();
@@ -375,6 +419,17 @@
                 $FUNCS->dispatch_event( 'user_deleted', array(&$this) );
 
                 $DB->commit();
+
+            if( $sendInviteEmail && empty($this->disabled) ){
+                $mailRes = $AUTH->send_password_setup_email( $this, 172800, true );
+                if( $FUNCS->is_error($mailRes) || $mailRes === false ){
+                    error_log( 'CouchCMS: Failed to send password setup invite email to user ' . $this->name );
+                }
+            }
+
+            if( !empty($hash) || (!empty($arr_update['disabled'])) ){
+                $AUTH->revoke_user_sessions( (int)$this->id );
+            }
             }
         }
 

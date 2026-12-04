@@ -374,6 +374,7 @@
                 }
 
                 if( substr($varname, 0, 2)!='k_' ){
+                    $html = '';
                     $children = $node->children;
                     foreach( $children as $child ){
                         $html .= $child->get_HTML();
@@ -606,11 +607,12 @@
                         $base_snippets_dir = K_COUCH_DIR . 'snippets/';
                     }
 
-                    $filepath = $base_snippets_dir . ltrim( trim($snippet), '/\\' );
-                    $html = @file_get_contents( $filepath );
+                    $guard = new \CouchCMS\Security\PathGuard();
+                    $filepath = $guard->confine( $base_snippets_dir, (string)$snippet, true );
+                    $html = ( $filepath !== null ) ? @file_get_contents( $filepath ) : false;
                     if( $html===FALSE ){
                         if( $has_context ) $CTX->pop();
-                        return 'Error embedding file: ' . htmlspecialchars( $filepath );
+                        return 'Error embedding file: ' . htmlspecialchars( basename((string)$snippet), ENT_QUOTES, 'UTF-8' );
                     }
                 }
 
@@ -655,7 +657,14 @@
             $folder = trim( trim($folder), '/\\' );
             $folder_name = $folder;
             if( !$folder_name ) $folder_name = '/';
-            $folder = $base_snippets_dir . ( ($folder) ? '/'.$folder : '' ); //full path
+            if( $folder !== '' ){
+                $confined_folder = (new \CouchCMS\Security\PathGuard())->confine( $base_snippets_dir, $folder, true );
+                if( $confined_folder === null ) return;
+                $folder = $confined_folder;
+            }
+            else{
+                $folder = $base_snippets_dir;
+            }
 
             // What are the files available in the specified folder?
             // First check if info available from cache
@@ -832,6 +841,7 @@
         }
 
         function hide( $params, $node ){
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -1097,6 +1107,7 @@
         function k_if( $params, $node ){
             global $FUNCS;
             $children = $node->children;
+            $html = '';
 
             if( $FUNCS->resolve_condition( $node->attributes ) ){
                 foreach( $children as $child ){
@@ -1529,23 +1540,25 @@
                         $modified = $prev_value = $prev_udf_values = array();
                         foreach( $attr as $k=>$v ){
                             if( $k=='desc' || $k=='type' || $k=='order' || $k=='group' || $k=='separator') $k = 'k_'.$k; //MySQL has problems with these names
-                            if( $field->$k != trim($v) ){
+                            $trimmed = trim( (string)$v );
+                            if( ($field->$k ?? null) != $trimmed ){
                                 if( $attr['type']=='group' && $k=='k_group' ){
                                     //group of type 'group' will always be blank
                                     $v = '';
-                                    if( $field->$k == $v ) continue;
+                                    if( ($field->$k ?? null) == $v ) continue;
+                                    $trimmed = '';
                                 }
-                                $prev_value[$k] = $field->$k;
-                                $modified[$k] = $field->$k = trim($v);
+                                $prev_value[$k] = $field->$k ?? null;
+                                $modified[$k] = $field->$k = $trimmed;
                             }
                         }
 
                         // Check if any udf attribute has been modified
                         if( $is_udf ){
                             foreach( $attr_udf as $k=>$v ){
-                                $v = trim( $v );
-                                if( $field->$k != $v ){
-                                    $prev_udf_values[$k] = $field->$k;
+                                $v = trim( (string)$v );
+                                if( ($field->$k ?? null) != $v ){
+                                    $prev_udf_values[$k] = $field->$k ?? null;
                                     $field->$k = $v;
                                 }
                             }
@@ -1554,6 +1567,7 @@
                             }
                         }
                         // Check if the default text (if any) has changed
+                        $html = $html ?? '';
                         if( $field->default_data != $html ){
                             $prev_value['default_data'] = $field->default_data;
                             $modified['default_data'] = $field->default_data = $html;
@@ -1598,7 +1612,7 @@
                                             // Converting from decimal to integer will require stripping off all fractional parts
                                             $sql = 'UPDATE ' . K_TBL_DATA_NUMERIC . ' SET value = TRUNCATE(value,0) WHERE field_id='. $DB->sanitize( $field->id );
                                             $DB->_query( $sql );
-                                            $rs = $DB->rows_affected = mysql_affected_rows( $DB->conn );
+                                            $rs = $DB->rows_affected;
                                             if( $rs==-1 ) die( "ERROR: Unable to save modified decimal to integer values" );
                                         }
                                         elseif( $old_type=='text' ){
@@ -1903,7 +1917,7 @@
                     $rec = $rs[0];
                     $modified = array();
                     foreach( $attr as $k=>$v ){
-                        if( $rec[$k] != trim($v) ){
+                        if( ($rec[$k] ?? '') != trim((string)$v) ){
                             if( $k=='clonable' && $rec[$k]=='1' ){
                                 // Making a clonable template non-clonable..
                                 // Test if no cloned pages already exist (apart from the default page)
@@ -2076,6 +2090,7 @@
                         $params);
 
             // HOOK: alter_page_tag_params
+            $token = '';
             $FUNCS->dispatch_event( 'alter_page_tag_params', array(&$attr, $params, $node, &$mode, $token) );
 
             extract( $attr );
@@ -2132,11 +2147,11 @@
                 if( $mode==4 ){ // related pages
                     if( $pid ){
                         $query_table .= "\r\n" .'inner join '.K_TBL_RELATIONS.' rel on rel.cid = p.id';
-                        $sql .= "rel.pid=".$DB->sanitize($pid)." AND rel.fid=".$DB->sanitize($fid)." AND\r\n";
+                        $sql .= "rel.pid=".(int)$pid." AND rel.fid=".(int)$fid." AND\r\n";
                     }
                     elseif( $cid ){ // reverse related
                         $query_table .= "\r\n" .'inner join '.K_TBL_RELATIONS.' rel on rel.pid = p.id';
-                        $sql .= "rel.cid=".$DB->sanitize($cid)." AND rel.fid=".$DB->sanitize($fid)." AND\r\n";
+                        $sql .= "rel.cid=".(int)$cid." AND rel.fid=".(int)$fid." AND\r\n";
                     }
                     else{ //huh?
                         return;
@@ -2168,7 +2183,14 @@
                 $rec_tpl = $rs[0];
                 $tpl_id = $rs[0]['id'];
                 $tpl_is_gallery = $rs[0]['gallery'];
-                $sql .= "p.template_id='" . $DB->sanitize( $tpl_id )."'";
+                $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
+                if( !defined('K_ADMIN') && (int)$rec_tpl['access_level'] > $user_level ){
+                    return;
+                }
+                $sql .= "p.template_id='" . (int)$tpl_id ."'";
+                if( !defined('K_ADMIN') ){
+                    $sql .= " AND p.access_level <= " . $user_level;
+                }
 
                 // id?
                 if( strlen($id) ){
@@ -2261,7 +2283,7 @@
                 if( $stop_before ){
                     $sql .= " AND p.publish_date < '".$DB->sanitize( $stop_before )."'";
                 }
-                if( /*$AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN ||*/ !$show_unpublished ){
+                if( $AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN || !$show_unpublished ){
                     $sql .= " AND NOT p.publish_date = '0000-00-00 00:00:00'";
                 }
                 $sql .= " AND p.parent_id=0"; //skip drafts
@@ -2735,8 +2757,12 @@
                     //$query_table .= "\n inner join couch_pages cp on cp.id=cc.page_id";
                     $sql .= $FUNCS->gen_sql( $page_name, 'cp.page_name');
                 }
-                if( /*$AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN ||*/ !$show_unpublished ){
+                if( $AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN || !$show_unpublished ){
                     $sql .= " AND NOT cp.publish_date = '0000-00-00 00:00:00'";
+                }
+                if( !defined('K_ADMIN') ){
+                    $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
+                    $sql .= " AND ct.access_level <= " . $user_level . " AND cp.access_level <= " . $user_level;
                 }
 
                 // Order?
@@ -2779,19 +2805,15 @@
                 $raw_sql = rtrim( $raw_sql, ' ;' );
 
                 $pattern = '/^(\s*\(?\s*)(select\s)/i';
-                $replacement = '${1}${2}SQL_CALC_FOUND_ROWS ';
 
                 // is SELECT?
                 if( !preg_match($pattern, $raw_sql) ){
                     ob_end_clean();
                     die( "ERROR: Tag \"query\" can process only SELECT statements" );
                 }
-                $raw_sql = preg_replace( $pattern, $replacement, $raw_sql );
 
                 // retained for backward compatibility where
                 // ORDER BY clause containing calculated fields could mess up the count(*) query.
-                // For such cases the 'orderby' param was used to provide the raw ORDER BY statement.
-                // Now, the raw query itself can contain any orderby clause.
                 $orderby = trim( $orderby );
                 if( $orderby ){
                     if( !preg_match("/^order\s/is", $orderby) ){
@@ -2800,16 +2822,14 @@
                     $raw_sql .= ' ' . $orderby;
                 }
 
-                $raw_sql = rtrim( $raw_sql, ' ;' );
-                $raw_sql .= ' LIMIT ' . $limit_sql;
-                $rs = $DB->raw_select( $raw_sql );
-
-                // get count for pagination
-                $rs2 = $DB->raw_select( 'SELECT FOUND_ROWS() as cnt;' );
-                $total_rows = $rs2[0]['cnt'];
+                $countRows = $DB->raw_select( 'SELECT COUNT(*) AS cnt FROM (' . $raw_sql . ') AS _q_cnt' );
+                $total_rows = isset($countRows[0]['cnt']) ? (int)$countRows[0]['cnt'] : 0;
 
                 // return if only count asked for
                 if( $count_only ) return $total_rows;
+
+                $raw_sql .= ' LIMIT ' . $limit_sql;
+                $rs = $DB->raw_select( $raw_sql );
 
                 if( $fetch_pages && count($rs) ){
                     // do some sanity checks to make sure the query can fetch pages like cms:pages does
@@ -2927,6 +2947,7 @@
 
             // append querystring params, if any
             $page_link = $FUNCS->get_qs_link( $page_link, array($qs_param) );
+            $paginated = 0;
 
             if( $total_rows > $limit ){
                 $paginated = 1;
@@ -2950,6 +2971,7 @@
                 $pgn_cur_link = ( $pgn_pno==1 ) ? $page_link : sprintf( "%s%s%s=%d", $page_link, $sep, $qs_param, $pgn_pno );
             }
 
+            $html = '';
             if( $count ){
                 for( $x=0; $x<$count; $x++ ){
                     $rec = $rs[$x];
@@ -3242,6 +3264,7 @@ FORM;
             }
 
             // call the children
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -3284,21 +3307,17 @@ FORM;
                         $params) );
             $debug = ($debug==1) ? '1' : '0';
 
+            $code = '';
             foreach( $node->children as $child ){
                 $code .= $child->get_HTML();
             }
 
             if( $debug ){
-                $result = $code;
-            }
-            else{
-                ob_start();
-                echo eval($code);
-                $result = ob_get_contents();
-                ob_end_clean();
+                return $code;
             }
 
-            return $result;
+            // Security: <cms:php> arbitrary eval() is disabled; custom logic belongs in src/Extensions/ via #[AsTag].
+            throw new \RuntimeException( 'The <cms:php> tag is disabled for security; register custom logic via #[AsTag].' );
         }
 
         function folder( $params, $node ){
@@ -3545,6 +3564,7 @@ FORM;
                 // calculate the required links
                 $page_link = ( strlen($base_link) ) ?  $base_link : K_SITE_URL . $PAGE->link;
                 $page_link = $FUNCS->get_qs_link( $page_link, array($qs_param) );
+                $paginated = 0;
 
                 if( $total_rows > $limit ){
                     $paginated = 1;
@@ -4098,6 +4118,7 @@ FORM;
                 // calculate the required links
                 $page_link = ( strlen($base_link) ) ?  $base_link : K_SITE_URL . $PAGE->link;
                 $page_link = $FUNCS->get_qs_link( $page_link, array($qs_param) );
+                $paginated = 0;
 
                 if( $total_rows > $limit ){
                     $paginated = 1;
@@ -4513,7 +4534,8 @@ FORM;
                 $f = &$tree->find( $root );
                 if( !$f ) return;
                 unset( $tree );
-                $tree = new KAdminMenuItem( array('id'=>'-1', 'name'=>'_root_'), new KError()/*dummy*/ );
+                $dummyErr = new KError();
+                $tree = new KAdminMenuItem( array('id'=>'-1', 'name'=>'_root_'), $dummyErr/*dummy*/ );
                 $tree->set_sort( $orderby, $order );
                 $tree->add_child( $f );
                 unset( $f );
@@ -4522,7 +4544,8 @@ FORM;
                 $f = &$tree->find( $childof );
                 if( !$f || !count($f->children) ) return;
                 unset( $tree );
-                $tree = new KAdminMenuItem( array('id'=>'-1', 'name'=>'_root_'), new KError()/*dummy*/ );
+                $dummyErr = new KError();
+                $tree = new KAdminMenuItem( array('id'=>'-1', 'name'=>'_root_'), $dummyErr/*dummy*/ );
                 $tree->set_sort( $orderby, $order );
                 $count = count($f->children);
                 for( $x=0; $x<$count; $x++ ){
@@ -4571,7 +4594,7 @@ FORM;
         function _admin_menuitems_visitor( &$item, &$html, &$node ){
             global $CTX;
 
-            if( $node->__optimize ){ // only when called by cms:admin_menuitems tag with extended_info
+            if( !empty($node->__optimize) ){ // only when called by cms:admin_menuitems tag with extended_info
                 $block = null;
 
                 // isolate relevant blocks
@@ -4750,6 +4773,7 @@ FORM;
             $items = &$FUNCS->get_admin_list_fields();
             $total_items = count($items);
             $arr_vars = array();
+            $html = '';
 
             for( $x=0; $x<$total_items; $x++ ){
                 $item = $items[$x];
@@ -4758,16 +4782,16 @@ FORM;
                 $arr_vars['k_field_name']           = $item['name'];
                 $arr_vars['k_field_class']          = strlen( $item['class'] ) ? $item['class'] : $item['name'];
                 if( $headers ){
-                    $arr_vars['k_field_sortable']       = $item['sortable'];
-                    $arr_vars['k_field_sortname']       = $item['sort_name'];
-                    $arr_vars['k_field_is_current']     = ( $item['is_current'] ) ? '1' : '0';
-                    if( $item['is_current'] ){
+                    $arr_vars['k_field_sortable']       = $item['sortable'] ?? '';
+                    $arr_vars['k_field_sortname']       = $item['sort_name'] ?? '';
+                    $arr_vars['k_field_is_current']     = !empty( $item['is_current'] ) ? '1' : '0';
+                    if( !empty($item['is_current']) ){
                         $dir = ( $order=='desc' )? 'asc' : 'desc';
                     }
                     else{
                         $dir = $order;
                     }
-                    $arr_vars['k_filter_link'] = $filter_link .'&orderby='.$item['sort_name'].'&order='.$dir;
+                    $arr_vars['k_filter_link'] = $filter_link .'&orderby='.($item['sort_name'] ?? '').'&order='.$dir;
                     $arr_vars['k_field_content'] = '';
                     $content_field = 'header';
                 }
@@ -4823,6 +4847,7 @@ FORM;
         function admin_add_js( $params, $node ){
             global $FUNCS;
 
+            $code = '';
             foreach( $node->children as $child ){
                 $code .= $child->get_HTML();
             }
@@ -5542,6 +5567,12 @@ FORM;
                 $submitted = isset($_GET['k_hid_'.$name]);
             }
 
+            // Enforce CSRF token BEFORE any form_posted hooks or children execution (e.g. db_persist_form)
+            if( $submitted && !empty($masterpage) && $add_security_token ){
+                $submitted_nonce = ( $method=='post' ) ? (string)($_POST['k_nonce'] ?? '') : (string)($_GET['k_nonce'] ?? '');
+                $FUNCS->validate_nonce( $nonce, $submitted_nonce );
+            }
+
             if( $submitted && $token ){
                 // HOOK: form_posted_xxx
                 $FUNCS->dispatch_event( 'form_posted_'.$token, array($method, &$pg) );
@@ -5557,12 +5588,6 @@ FORM;
                 $CTX->set( 'k_submitted', 1 );
 
                 if( isset($PAGE->forms[$name]) ){
-
-                    // check security token?
-                    if( $add_security_token ){
-                        $submitted_nonce = ( $method=='post' ) ? $_POST['k_nonce'] : $_GET['k_nonce'];
-                        $FUNCS->validate_nonce( $nonce, $submitted_nonce );
-                    }
 
                     $form = &$PAGE->forms[$name];
                     $errors = array();
@@ -6619,6 +6644,9 @@ MAP;
                     if( $strip_tags ){ $val = strip_tags($val); }
                 }
             }
+            else{
+                $val = '';
+            }
             if( $has_default && !strlen($val) ){ $val = $default; }
 
             if( $into!='' ){
@@ -6632,6 +6660,7 @@ MAP;
         function html_encode( $params, $node ){
             global $FUNCS;
 
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -7154,12 +7183,13 @@ MAP;
             $expire = $FUNCS->is_natural( $expire ) ? $expire : 0;
             if( $expire != 0 ) $expire = time() + $expire;
 
-            if( version_compare(phpversion(), '5.2.0', '>=') ) {
-                setcookie( $name, $value, $expire, $AUTH->cookie_path, null, K_HTTPS ? true : null, true );
-            }
-            else{
-                header( "Set-Cookie: ".rawurlencode($name)."=".rawurlencode($value)."; path=$AUTH->cookie_path; httpOnly".(K_HTTPS ? "; Secure" : "") );
-            }
+            setcookie( $name, $value, array(
+                'expires'  => (int)$expire,
+                'path'     => (string)$AUTH->cookie_path,
+                'secure'   => (bool)K_HTTPS,
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ) );
         }
 
         function get_cookie( $params, $node, $create=0 ){
@@ -7175,8 +7205,9 @@ MAP;
                    );
             $name = trim( $name );
             $has_default = ( strlen($default) ) ? 1 : 0;
+            $val = '';
 
-            if( isset($_COOKIE[$name][0]) ){
+            if( isset($_COOKIE[$name]) && is_string($_COOKIE[$name]) && strlen($_COOKIE[$name]) ){
                 $val = $FUNCS->cleanXSS( $_COOKIE[$name] );
             }
             if( $has_default && !strlen($val) ){ $val = $default; }
@@ -7196,18 +7227,20 @@ MAP;
                    );
             $name = trim( $name );
 
-            if( version_compare(phpversion(), '5.2.0', '>=') ) {
-                setcookie( $name, ' ', time() - (3600 * 24 * 365), $AUTH->cookie_path, null, K_HTTPS ? true : null, true );
-            }
-            else{
-                setcookie( $name, ' ', time() - (3600 * 24 * 365), $AUTH->cookie_path, null, K_HTTPS ? true : null );
-            }
+            setcookie( $name, ' ', array(
+                'expires'  => time() - (3600 * 24 * 365),
+                'path'     => (string)$AUTH->cookie_path,
+                'secure'   => (bool)K_HTTPS,
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ) );
         }
 
         function nl2br( $params, $node ){
             global $FUNCS;
 
             // call the children
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -7226,6 +7259,7 @@ MAP;
             $quote = strtolower( trim($quote) );
 
             // call the children
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -7330,6 +7364,7 @@ MAP;
             global $FUNCS, $CTX;
 
             // call the children
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -7366,6 +7401,7 @@ MAP;
             }
 
             // call the children
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -7404,9 +7440,10 @@ MAP;
             $domain_prefix = $Config['k_append_url'] . $Config['UserFilesPath'] . 'image/';
             if( strpos($src, $domain_prefix)===0 ){ // process image only if local
                 $orig_src = $src;
-                $src = substr( $src, strlen($domain_prefix) );
-                if( $src ){
-                    $src = $Config['UserFilesAbsolutePath'] . 'image/' . $src;
+                $rel_src = substr( $src, strlen($domain_prefix) );
+                $confined_src = (new \CouchCMS\Security\PathGuard())->confine( $Config['UserFilesAbsolutePath'] . 'image', (string)$rel_src, true );
+                if( $confined_src !== null ){
+                    $src = $confined_src;
 
                     // Call timthumb to create thumbnail
                     $thumbnail = k_resize_image( $src, $dest, $width, $height, $crop, $enforce_max, $quality, 'middle' /*crop from*/, 1/*check if thumb exists*/ );
@@ -7532,11 +7569,12 @@ MAP;
                         $base_snippets_dir = K_COUCH_DIR . 'snippets/';
                     }
 
-                    $filepath = $base_snippets_dir . ltrim( trim($snippet), '/\\' );
-                    $html = @file_get_contents( $filepath );
+                    $guard = new \CouchCMS\Security\PathGuard();
+                    $filepath = $guard->confine( $base_snippets_dir, (string)$snippet, true );
+                    $html = ( $filepath !== null ) ? @file_get_contents( $filepath ) : false;
                     if( $html===FALSE ){
                         if( $has_context ) $CTX->pop();
-                        return 'Error embedding file: ' . htmlspecialchars( $filepath );
+                        return 'Error embedding file: ' . htmlspecialchars( basename((string)$snippet), ENT_QUOTES, 'UTF-8' );
                     }
                 }
 
@@ -7783,7 +7821,7 @@ MAP;
 
                 // resolve values that point to PHP objects (always begin with a '$')
                 for( $x=0; $x<count($args); $x++ ){
-                    if( $args[$x][0]=='$' ){
+                    if( is_string($args[$x]) && isset($args[$x][0]) && $args[$x][0]=='$' ){
                         $obj = $CTX->get_object( substr($args[$x], 1) );
                         if( $obj ) $args[$x] = $obj;
                     }
@@ -7982,6 +8020,7 @@ MAP;
             global $FUNCS;
 
             // call the children
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -7997,6 +8036,52 @@ MAP;
             $js = $FUNCS->gen_js_for_conditional_fields( 1 );
 
             return $js;
+        }
+
+        function aggregate( $params, $node ){
+            global $FUNCS, $DB, $AUTH, $PAGE;
+            if( count($node->children) ) {die("ERROR: Tag \"".$node->name."\" is a self closing tag");}
+
+            extract( $FUNCS->get_named_vars(
+                array(
+                    'op'         => 'count',
+                    'masterpage' => '',
+                    'field'      => '',
+                ),
+                $params)
+            );
+
+            $tplName = trim( (string)$masterpage );
+            if( $tplName === '' && isset($PAGE) ){
+                $tplName = (string)$PAGE->tpl_name;
+            }
+            $viewerLevel = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
+
+            $repo = new \CouchCMS\Storage\Sqlite\SqliteIndexRepository( $DB->connection() );
+            return (string)$repo->aggregate( (string)$op, $tplName, $field !== '' ? (string)$field : null, $viewerLevel );
+        }
+
+        function admin_is_menu_collapsed( $params, $node ){
+            global $FUNCS;
+            $name = '';
+            if( isset($params[0]['rhs']) ){
+                $name = trim( (string)$params[0]['rhs'] );
+            }
+            static $collapsed = null;
+            if( !is_array($collapsed) ){
+                $collapsed = isset($_COOKIE['collapsed_groups']) && is_string($_COOKIE['collapsed_groups'])
+                    ? explode( ',', $_COOKIE['collapsed_groups'] )
+                    : array();
+            }
+            return in_array( $name, $collapsed, true ) ? '1' : '0';
+        }
+
+        function admin_mark_advanced_settings( $params, $node ){
+            global $CTX;
+            if( defined('K_ADMIN') && K_ADMIN ){
+                $CTX->set( 'k_show_advanced_settings', '1', 'global' );
+            }
+            return '';
         }
 
         function alt_js( $params, $node ){

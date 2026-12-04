@@ -292,16 +292,14 @@ function FileUpload( $resourceType, $currentFolder, $sCommand )
 							break ;
 						}
 
-						$permissions = 0777;
+						$permissions = 0640;
 
 						if ( isset( $Config['ChmodOnUpload'] ) && $Config['ChmodOnUpload'] )
 						{
 							$permissions = $Config['ChmodOnUpload'] ;
 						}
 
-						$oldumask = umask(0) ;
 						chmod( $sFilePath, $permissions ) ;
-						umask( $oldumask ) ;
 					}
 
 					break ;
@@ -332,6 +330,10 @@ function FileUpload( $resourceType, $currentFolder, $sCommand )
 
 	$sFileUrl = CombinePaths( GetResourceTypePath( $resourceType, $sCommand ) , $currentFolder ) ;
 	$sFileUrl = CombinePaths( $sFileUrl, $sFileName ) ;
+
+	if ( defined('K_GALLERY_UPLOAD') && $sErrorNumber !== '' && $sErrorNumber !== '201' && isset($oFile['tmp_name']) && is_file($oFile['tmp_name']) ) {
+		@unlink( $oFile['tmp_name'] );
+	}
 
 	$res = SendUploadResults( $sErrorNumber, $sFileUrl, $sFileName ) ;
 	if ( defined('K_GALLERY_UPLOAD') ) return $res;

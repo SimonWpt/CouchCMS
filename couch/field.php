@@ -36,7 +36,6 @@
     */
 
     if ( !defined('K_COUCH_DIR') ) die(); // cannot be loaded directly
-    if( !defined('K_USE_KC_FINDER') ) define( 'K_USE_KC_FINDER', 0 );
 
     class KField{
         var $id;
@@ -102,6 +101,12 @@
         var $orig_data = null;
         var $module = null;
         var $k_inactive = 0;
+        var $deleted = 0;
+        var $_html = '';
+        var $schema_info = null;
+        var $col_width = '';
+        var $input_width = '';
+        var $page_id = null;
 
         var $no_render = 0;
 
@@ -213,9 +218,9 @@
                         else{
                             $base_snippets_dir = K_COUCH_DIR . 'snippets/';
                         }
-                        $filepath = $base_snippets_dir . ltrim( trim($this->$dyn_param), '/\\' );
+                        $filepath = (new \CouchCMS\Security\PathGuard())->confine( $base_snippets_dir, (string)$this->$dyn_param, true );
 
-                        if( file_exists($filepath) ){
+                        if( $filepath !== null ){
                             $html = @file_get_contents($filepath);
                             if( strlen($html) ){
                                 $parser = new KParser( $html );
@@ -307,14 +312,28 @@
                 }
             }
 
-            // strip off domain info from uploads
+            // strip off domain info from uploads and confine relative path against traversal
             if( $this->k_type=='image' || $this->k_type=='file' ){
                 $domain_prefix = $Config['k_append_url'] . $Config['UserFilesPath'] . $this->k_type . '/';
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
+                $guard = new \CouchCMS\Security\PathGuard();
+                $upload_base = $Config['UserFilesAbsolutePath'] . $this->k_type;
                 if( strpos($post_val, $domain_prefix)===0 ){
-                    $post_val = substr( $post_val, strlen($domain_prefix) );
-                    $post_val = ( $post_val ) ? ':' . $post_val : ':'; // add marker
+                    $rel = substr( $post_val, strlen($domain_prefix) );
+                    if( $rel !== '' && $guard->confine($upload_base, $rel, false) === null ){
+                        $post_val = '';
+                    }
+                    else{
+                        $post_val = ( $rel !== '' ) ? ':' . $rel : ':';
+                    }
                     if( is_null($this->orig_data) ) $this->orig_data = $this->data;
+                }
+                elseif( str_starts_with($post_val, ':') ){
+                    $rel = substr( $post_val, 1 );
+                    if( $rel !== '' && $guard->confine($upload_base, $rel, false) === null ){
+                        $post_val = '';
+                    }
+                    if( is_null($this->orig_data) ) $this->orig_data = $this->get_data();
                 }
                 else{
                     if( is_null($this->orig_data) ) $this->orig_data = $this->get_data();
@@ -325,13 +344,13 @@
             }
 
             if( $this->trust_mode==0 && in_array($this->k_type, array('text', 'textarea', 'richtext')) ){
-                // if value submitted from front-end form, input is untrusted and so only a limited subset of HTML tags will be allowed
+                // Untrusted front-end input: sanitize HTML via HTMLPurifier (richtext) or strip all tags
                 if( $this->k_type=='richtext' ){
-                    $allowed_tags = '<a><br><strong><b><em><i><u><blockquote><pre><code><ul><ol><li><del><strike><div><p><h1><h2><h3><h4><h5><h6>';
-                    $this->data = trim( $FUNCS->cleanXSS(strip_tags($post_val, $allowed_tags), 2) );
+                    $cacheDir = defined('K_CACHE_DIR') ? K_CACHE_DIR . 'htmlpurifier' : null;
+                    $this->data = trim( (new \CouchCMS\Security\HtmlSanitizer($cacheDir))->sanitize((string)$post_val) );
                 }
                 else{
-                    $this->data = trim( $FUNCS->cleanXSS(strip_tags($post_val)) );
+                    $this->data = trim( $FUNCS->cleanXSS(strip_tags((string)$post_val)) );
                 }
             }
             else{
@@ -377,7 +396,7 @@
             else{
                 // add domain info to uploaded items
                 if( $this->k_type=='image' || $this->k_type=='thumbnail' || $this->k_type=='file' ){
-                    if( $data[0]==':' ){ // if marker
+                    if( is_string($data) && isset($data[0]) && $data[0]==':' ){ // if marker
                         $data = substr( $data, 1 );
                         $folder = ( $this->k_type=='thumbnail' ) ? 'image' : $this->k_type;
                         $domain_prefix = $Config['k_append_url'] . $Config['UserFilesPath'] . $folder . '/';
@@ -606,276 +625,122 @@
             $val_separator = ( $f->val_separator ) ? $f->val_separator : '=';
             $rtl = ( $f->rtl ) ? 'dir="RTL"' : '';
 
-            if( !$f->page->CKEditor ){
-                require_once( K_COUCH_DIR.'includes/ckeditor/ckeditor.php' );
-
-                $f->page->CKEditor = new CKEditor();
-                $f->page->CKEditor->returnOutput = true;
-                $f->page->CKEditor->basePath = K_ADMIN_URL . 'includes/ckeditor/';
-
-                if( $f->trust_mode ){
-                    if( K_USE_KC_FINDER ){
-                        $f->page->CKEditor->config['filebrowserBrowseUrl'] = K_ADMIN_URL . 'includes/kcfinder/browse.php?nonce='.$FUNCS->create_nonce( 'kc_finder' ).'&type=file';
-                        $f->page->CKEditor->config['filebrowserImageBrowseUrl'] = K_ADMIN_URL . 'includes/kcfinder/browse.php?nonce='.$FUNCS->create_nonce( 'kc_finder' ).'&type=image';
-                        $f->page->CKEditor->config['filebrowserFlashBrowseUrl'] = K_ADMIN_URL . 'includes/kcfinder/browse.php?nonce='.$FUNCS->create_nonce( 'kc_finder' ).'&type=flash';
-                        $f->page->CKEditor->config['filebrowserWindowWidth'] = '670';
-                    }
-                    else{
-                        $f->page->CKEditor->config['filebrowserBrowseUrl'] = K_ADMIN_URL . 'includes/fileuploader/browser/browser.html';
-                        $f->page->CKEditor->config['filebrowserImageBrowseUrl'] = K_ADMIN_URL . 'includes/fileuploader/browser/browser.html?Type=Image';
-                        $f->page->CKEditor->config['filebrowserFlashBrowseUrl'] = K_ADMIN_URL . 'includes/fileuploader/browser/browser.html?Type=Flash';
-                        $f->page->CKEditor->config['filebrowserWindowWidth'] = '600';
-                    }
-                }
-                $f->page->CKEditor->config['width'] = '100%';
-                $f->page->CKEditor->config['height'] = 240;
-
-            }
-            $f->page->CKEditor->textareaAttributes = array("style" => "visibility:hidden", "class" => "ckeditorx", "id" => $input_id, "cols" => 80, "rows" => 15);
-
-            //$config['baseHref'] = K_SITE_URL;
-            // RTL
-            if( $rtl ) $config['contentsLangDirection'] = 'rtl';
-
-            // body class and body id
-            if( $f->body_class ) $config['bodyClass'] = $f->body_class;
-            if( $f->body_id ) $config['bodyId'] = $f->body_id;
-
-            // height
-            if( $f->height && $f->height > 0 ){
-                $config['height'] = $f->height .'px';
+            static $quillLoaded = false;
+            if( !$quillLoaded ){
+                $quillLoaded = true;
+                $quillCssUrl = K_ADMIN_URL . 'includes/quill/quill.snow.css?v=' . K_COUCH_BUILD;
+                $quillJsUrl  = K_ADMIN_URL . 'includes/quill/quill.js?v=' . K_COUCH_BUILD;
+                $FUNCS->add_html(
+                    '<link rel="stylesheet" href="' . htmlspecialchars($quillCssUrl, ENT_QUOTES, K_CHARSET) . '">' . "\n" .
+                    '<script src="' . htmlspecialchars($quillJsUrl, ENT_QUOTES, K_CHARSET) . '"></script>' . "\n" .
+                    '<style>.k-quill-wrap{background:#fff;}.k-quill-editor{min-height:180px;font-size:14px;}.k-quill-editor .ql-editor{min-height:180px;}</style>'
+                );
             }
 
-            // width
-            if( $f->width && $f->width > 0 ){
-                $config['width'] = $f->width .'px';
+            $browseUrl = '';
+            if( $f->trust_mode ){
+                $browseUrl = K_ADMIN_URL . 'media-browser.php?' . http_build_query( array(
+                    'type'  => 'image',
+                    'mode'  => 'quill',
+                    'nonce' => $FUNCS->create_nonce( 'media_manager' ),
+                ) );
             }
 
-            // content css
-            // Multiple css files can be loaded and non-local files are supported too.
-            $arr_css[] = $f->page->CKEditor->basePath . 'contents.css';
-            if( $f->css ){
-                $arr_custom_css = array_map( "trim", explode( $separator, $f->css ) );
-                foreach( $arr_custom_css as $css ){
-                    if( strpos($css, '://')===false ){
-                        $css = K_SITE_URL . (( $css[0]=='/' ) ? substr($css, 1) : $css);
-                    }
-                    $arr_css[] = $css;
-                }
-            }
-            $config['contentsCss'] = $arr_css;
-
-            // custom styles dropdown
-            // Only a single file can be added. Non local file supported.
-            if( $f->custom_styles ){
-                list( $custom_style_name, $custom_style_file ) = array_map( "trim", explode( $val_separator, $f->custom_styles ) );
-                if( strpos($custom_style_file, '://')===false ){
-                    $custom_style_file = K_SITE_URL . (( $custom_style_file[0]=='/' ) ? substr($custom_style_file, 1) : $custom_style_file);
-                }
-                $config['stylesCombo_stylesSet'] = $custom_style_name . ':' . $custom_style_file;
-            }
-
-            // rendered within repeatable region?
-            $repeatable = 0;
-            if( $dynamic_insertion || $dynamic_insertion===false ){
-                // NOTE: With v2.0, for regions *within* repeatable-regions, when the need arose to differentiate between regions that already exist (from previous saves)
-                // and those being added on-the-fly by clicking 'new', to preserve backward compatibility the $dynamic_insertion is set to boolean 'false' for
-                // existing regions (and '1', as previously, for dynamically added).
-
-                $repeatable = 1;
-            }
-
-            // toolbars
-            $toolbar = $f->toolbar; // basic, medium, full.
+            $repeatable = ( $dynamic_insertion || $dynamic_insertion===false ) ? 1 : 0;
+            $toolbar = $f->toolbar;
             if( $repeatable && $toolbar=='' ) $toolbar = 'basic';
 
             if( $toolbar == 'full' ){
-                $config['toolbar'] = array(
-                    array( 'Bold', 'Italic', 'Underline', 'Strike', '-', 'Subscript', 'Superscript'),
-                    array( 'JustifyLeft', 'JustifyCenter', 'JustifyRight', 'JustifyBlock' ),
-                    array( 'NumberedList', 'BulletedList', '-', 'Outdent', 'Indent', 'Blockquote' ),
-                    array( 'Undo', 'Redo', 'RemoveFormat' ),
-                    '/',
-                    array( 'Cut', 'Copy', 'Paste', 'PasteText', 'PasteFromWord' ),
-                    array( 'Image', 'Flash', 'Table', 'HorizontalRule', 'Smiley', 'SpecialChar', 'PageBreak' ),
-                    array( 'Link', 'Unlink', 'Anchor' ),
-                    '/',
-                    array( 'Styles', 'Format', 'Font', 'FontSize' ),
-                    array( 'TextColor', 'BGColor' ),
-                    array( 'ShowBlocks', 'Preview', 'Maximize', '-', 'Source'  )
+                $toolbarGroups = array(
+                    array( array('header' => array(1, 2, 3, 4, false)) ),
+                    array( 'bold', 'italic', 'underline', 'strike' ),
+                    array( array('color' => array()), array('background' => array()) ),
+                    array( array('script' => 'sub'), array('script' => 'super') ),
+                    array( 'blockquote', 'code-block' ),
+                    array( array('list' => 'ordered'), array('list' => 'bullet'), array('indent' => '-1'), array('indent' => '+1') ),
+                    array( array('align' => array()) ),
+                    $f->trust_mode ? array( 'link', 'image' ) : array( 'link' ),
+                    array( 'clean' ),
                 );
             }
             elseif( $toolbar == 'basic' ){
-                $config['toolbar'] = array(
-                    array( 'Bold', 'Italic', 'Underline', 'Strike' ),
-                    array( 'Format' ),
-                    array( 'NumberedList', 'BulletedList', 'Blockquote', 'Link', 'Unlink' ),
-                    array( 'Undo', 'Redo', 'RemoveFormat' ),
-                    array( 'Preview', 'Maximize', '-', 'Source'  )
+                $toolbarGroups = array(
+                    array( array('header' => array(2, 3, false)) ),
+                    array( 'bold', 'italic', 'underline', 'strike' ),
+                    array( array('list' => 'ordered'), array('list' => 'bullet'), 'blockquote', 'link' ),
+                    array( 'clean' ),
                 );
             }
             elseif( $toolbar == 'custom' ){
+                $toolbarMap = array(
+                    'bold' => 'bold', 'italic' => 'italic', 'underline' => 'underline', 'strike' => 'strike',
+                    'subscript' => array('script' => 'sub'), 'superscript' => array('script' => 'super'),
+                    'numberedlist' => array('list' => 'ordered'), 'bulletedlist' => array('list' => 'bullet'),
+                    'outdent' => array('indent' => '-1'), 'indent' => array('indent' => '+1'),
+                    'blockquote' => 'blockquote', 'removeformat' => 'clean',
+                    'link' => 'link', 'image' => 'image', 'format' => array('header' => array(1, 2, 3, 4, false)),
+                );
+                $toolbarGroups = array();
                 $str_toolbar = $f->custom_toolbar;
                 if( $str_toolbar ){
                     $arr_toolbars = array_map( "trim", explode( $separator, $str_toolbar ) );
-                    foreach( $arr_toolbars as $toolbar ){
-                        $arr_buttons = array_map( "trim", explode( ',', $toolbar ) );
-                        if( count($arr_buttons)==1 && $arr_buttons[0]=='' ){
-                            $arr_tb_buttons[] = '/';
-                        }
-                        else{
-                            $arr_tmp = array();
-                            foreach( $arr_buttons as $btn ){
-                                if( array_key_exists( strtolower($btn), $f->available_buttons ) ){
-                                    $arr_tmp[] = $f->available_buttons[strtolower($btn)];
-                                }
-                                // Check if a custom button specified (starts with a #)
-                                elseif( substr($btn, 0, 1)=='#' ){
-                                    $arr_tmp[] = substr( $btn, 1 );
-                                }
+                    foreach( $arr_toolbars as $tb ){
+                        $arr_buttons = array_map( "trim", explode( ',', $tb ) );
+                        $group = array();
+                        foreach( $arr_buttons as $btn ){
+                            $key = strtolower( $btn );
+                            if( $key === 'image' && !$f->trust_mode ) continue;
+                            if( isset($toolbarMap[$key]) ){
+                                $group[] = $toolbarMap[$key];
                             }
-                            if( count($arr_tmp) ) $arr_tb_buttons[] = $arr_tmp;
                         }
+                        if( count($group) ) $toolbarGroups[] = $group;
                     }
-                    if( count($arr_tb_buttons) ) $config['toolbar'] = $arr_tb_buttons;
+                }
+                if( !count($toolbarGroups) ){
+                    $toolbarGroups = array( array('bold', 'italic', 'underline'), array('link'), array('clean') );
                 }
             }
-            else{ //medium (defult)
-                $config['toolbar'] = array(
-                    array( 'Bold', 'Italic', 'Underline', 'Strike', '-', 'Subscript', 'Superscript'),
-                    array( 'Format' ),
-                    array( 'JustifyLeft', 'JustifyCenter', 'JustifyRight', 'JustifyBlock' ),
-                    array( 'NumberedList', 'BulletedList', '-', 'Outdent', 'Indent', 'Blockquote' ),
-                    array( 'Undo', 'Redo', 'RemoveFormat' ),
-                    '/',
-                    array( 'Cut', 'Copy', 'Paste', 'PasteText', 'PasteFromWord' ),
-                    array( 'Image', 'Flash', 'Table', 'HorizontalRule', 'Smiley', 'SpecialChar', 'PageBreak' ),
-                    array( 'Link', 'Unlink', 'Anchor' ),
-                    array( 'ShowBlocks', 'Preview', 'Maximize', '-', 'Source'  )
+            else{ // medium (default)
+                $toolbarGroups = array(
+                    array( array('header' => array(1, 2, 3, false)) ),
+                    array( 'bold', 'italic', 'underline', 'strike' ),
+                    array( array('list' => 'ordered'), array('list' => 'bullet'), array('indent' => '-1'), array('indent' => '+1'), 'blockquote' ),
+                    array( array('align' => array()) ),
+                    $f->trust_mode ? array( 'link', 'image' ) : array( 'link' ),
+                    array( 'clean' ),
                 );
             }
 
-            // HOOK: ckeditor_alter_config
-            $FUNCS->dispatch_event( 'ckeditor_alter_config', array(&$config, $f, $input_name, $input_id, $dynamic_insertion) );
+            $heightPx = ( $f->height && $f->height > 0 ) ? (int)$f->height : 240;
+            $widthCss = ( $f->width && $f->width > 0 ) ? ((int)$f->width . 'px') : '100%';
 
-            if( $repeatable ){
-                ob_start();
-                ?>
-                var parentRow = $("#"+eid).closest("tr");
-                if(parentRow.length){
-                    parentRow.bind("row_delete", function(event){
-                        var ed = CKEDITOR.instances[ eid ];
-                        if( typeof ed != "undefined" ){
-                            ed.destroy();
-                            CKEDITOR.remove( ed );
-                        }
-                    });
-                    parentRow.bind("_reorder_start", function(event){
-                        var ed = CKEDITOR.instances[ eid ];
-                        if( typeof ed != "undefined" ){
-                            if( typeof CKEDITOR.k_config_cks == "undefined" ) CKEDITOR.k_config_cks = [];
-                            CKEDITOR.k_config_cks[eid] = ed.config;
-                            var txtarea = $("#"+eid);
-                            var dummy = txtarea.next(".cke").clone().addClass("dummy");
-                            ed.destroy();
-                            CKEDITOR.remove( ed );
-                            txtarea.hide().after(dummy);
-                        }
-                    });
-                    parentRow.bind("_reorder_stop", function(event){
-                        CKEDITOR.replace( eid, CKEDITOR.k_config_cks[eid] );
-                        var txtarea = $("#"+eid);
-                        txtarea.next(".dummy").remove();
-                    });
-                }
-                <?php
-                $dyn_js = ob_get_contents();
-                ob_end_clean();
+            $quillConfig = array(
+                'toolbar'   => $toolbarGroups,
+                'rtl'       => (bool)$rtl,
+                'height'    => $heightPx,
+                'browseUrl' => $browseUrl,
+            );
 
-                if( $dynamic_insertion ){ // being added on-the-fly.. output template markup that will be duplicated for each dynamically added new row
-                    $tmp = $f->page->CKEditor->editor( $input_name, $value, $config );
+            // HOOK: quill_alter_config
+            $FUNCS->dispatch_event( 'quill_alter_config', array(&$quillConfig, $f, $input_name, $input_id, $dynamic_insertion) );
 
-                    if( preg_match('/<textarea.*?<\/textarea>/i', $tmp, $matches) ){
-                        $html .= $matches[0];
-                    }
+            $encodedConfig = htmlspecialchars( json_encode($quillConfig, JSON_THROW_ON_ERROR), ENT_QUOTES, K_CHARSET );
+            $escapedName   = htmlspecialchars( (string)$input_name, ENT_QUOTES, K_CHARSET );
+            $escapedId     = htmlspecialchars( (string)$input_id, ENT_QUOTES, K_CHARSET );
+            $escapedValue  = htmlspecialchars( (string)$value, ENT_QUOTES, K_CHARSET );
 
-                    if( strpos($tmp, 'window.CKEDITOR_BASEPATH')!==false ){
-                        if( preg_match_all('/<script[^>]*>.*?<\/script>/s', $tmp, $matches, PREG_PATTERN_ORDER) ){
-                            $matches = $matches[0]; // scripts
-                            $tmp = array_pop( $matches );
+            $html .= '<div class="k-quill-wrap" style="width:' . $widthCss . ';">' . "\n";
+            $html .= '<textarea class="k_quill_textarea" name="' . $escapedName . '" id="' . $escapedId . '" data-k-quill="' . $encodedConfig . '" style="display:none;">' . $escapedValue . '</textarea>' . "\n";
+            $html .= '<div id="' . $escapedId . '_quill" class="k-quill-editor"' . ($rtl ? ' dir="rtl"' : '') . ' style="min-height:' . $heightPx . 'px;"></div>' . "\n";
+            $html .= '</div>' . "\n";
 
-                            $html0 = '';
-                            foreach ($matches as $match) {
-                                $html0 .= $match;
-                            }
-                            if( strlen($html0) ){ $FUNCS->add_html( $html0 ); };
-                        }
-                    }
-
-                    if( preg_match('/CKEDITOR\\.replace\\(.*\\);/sim', $tmp, $matches) ){
-                        $html1 = str_replace( '\'', '"', $matches[0] );
-                    }
-
-                    // Being dynamically inserted (e.g. through 'repeatable' tag).
-                    // Simply outputting script will not work.
-                    // Have to use a workaround (http://24ways.org/2005/have-your-dom-and-script-it-too).
-                    // Additionally, we are adding an id - the logic is that the id gets duplicated into 'idx' for the 'template' row code.
-                    // This 'idx' will not be present in the cloned rows. We use this property to avoid executing JavaScript in template row.
-                    ob_start();
-                    ?>
-                    <img src="<?php echo K_SYSTEM_THEME_URL; ?>assets/blank.gif" alt="" id="<?php echo $input_id ?>_dummyimg" onload='
-                        el=$("#<?php echo $input_id ?>_dummyimg");
-                        if(!el.attr("idx")){
-                            <?php echo $html1 ?>
-
-                            var eid = "<?php echo $input_id ?>";
-                            <?php echo $dyn_js ?>
-
-                            el.css("display", "none");
-                        }
-                    ' />
-                    <?php
-                    $html .= ob_get_contents();
-                    ob_end_clean();
-
-                    return $html;
-
-                }
-                else{ /* not dynamically inserted but is being rendered within repeatable regions */
-                    $config['removePlugins'] = ( trim($config['removePlugins'])!='' ) ? $config['removePlugins'].',resize' : 'resize';
-
-                    static $done=0;
-                    if( !$done ){
-                        $done=1;
-                        ob_start();
-                        ?>
-                        $(function(){
-                            if( CKEDITOR && CKEDITOR.k_repeatable_cks ){
-                                $.each(CKEDITOR.k_repeatable_cks, function(index, value){
-                                    try{
-                                        var eid = value;
-                                        <?php echo $dyn_js ?>
-                                    }
-                                    catch(e){}
-                                });
-                            }
-                        });
-                        <?php
-                        $js = ob_get_contents();
-                        ob_end_clean();
-                        $FUNCS->add_js( $js );
-                    }
-
-                    $html .= $f->page->CKEditor->editor( $input_name, $value, $config );
-                    $html .= "<script type=\"text/javascript\">//<![CDATA[\n";
-                    $html .= "if( !CKEDITOR.k_repeatable_cks ) CKEDITOR.k_repeatable_cks = []; CKEDITOR.k_repeatable_cks.push( '". $input_id ."' );";
-                    $html .= "\n//]]></script>\n";
-
-                    return $html;
-                }
+            if( $dynamic_insertion ){
+                $html .= '<img src="' . K_SYSTEM_THEME_URL . 'assets/blank.gif" alt="" id="' . $escapedId . '_dummyimg" onload="var el=$(\'#' . $escapedId . '_dummyimg\'); if(!el.attr(\'idx\') && window.COUCH && COUCH.initQuill){ COUCH.initQuill(\'' . $escapedId . '\'); el.hide(); }" />';
             }
-
-            $html .= $f->page->CKEditor->editor( $input_name, $value, $config );
+            else{
+                $FUNCS->add_js( "$(function(){ if(window.COUCH && COUCH.initQuill){ COUCH.initQuill('" . addslashes($input_id) . "'); } });" );
+            }
 
             return $html;
         }
@@ -891,20 +756,21 @@
             $arr_vars['k_field_preview_width'] = $f->preview_width;
             $arr_vars['k_field_preview_height'] = $f->preview_height;
             $arr_vars['k_field_input_width'] = $f->input_width; // Set by repeatable tag
-            if( K_USE_KC_FINDER ){
-                $arr_vars['k_field_use_kcfinder'] = '1';
+            $arr_vars['k_field_use_kcfinder'] = '0';
 
-                $dirname = '';
-                $data = $f->data;
-                if( $data[0]==':' ){ // if local
-                    $pi = $FUNCS->pathinfo( substr($data, 1) );
-                    $dirname = urlencode( 'image/'.$pi['dirname'] );
-                }
-                $arr_vars['k_field_kcfinder_dir'] = $dirname;
+            $dirname = '';
+            $data = (string)$f->data;
+            if( $data !== '' && $data[0]==':' ){ // if local
+                $pi = $FUNCS->pathinfo( substr($data, 1) );
+                $dirname = ( $pi['dirname'] && $pi['dirname'] !== '.' ) ? $pi['dirname'] : '';
             }
-            else{
-                $arr_vars['k_field_use_kcfinder'] = '0';
-            }
+            $arr_vars['k_field_kcfinder_dir'] = $dirname;
+            $arr_vars['k_field_browse_url'] = K_ADMIN_URL . 'media-browser.php?' . http_build_query( array(
+                'type'   => 'image',
+                'KField' => $input_id,
+                'dir'    => $dirname,
+                'nonce'  => $FUNCS->create_nonce( 'media_manager' ),
+            ) );
             KField::add_browse_js();
 
             $CTX->set_all( $arr_vars );
@@ -943,20 +809,21 @@
             $arr_vars = array();
             $arr_vars['k_field_value'] = $f->get_data();
             $arr_vars['k_field_input_width'] = $f->input_width; // Set by repeatable tag
-            if( K_USE_KC_FINDER ){
-                $arr_vars['k_field_use_kcfinder'] = '1';
+            $arr_vars['k_field_use_kcfinder'] = '0';
 
-                $dirname = '';
-                $data = $f->data;
-                if( $data[0]==':' ){ // if local
-                    $pi = $FUNCS->pathinfo( substr($data, 1) );
-                    $dirname = urlencode( 'file/'.$pi['dirname'] );
-                }
-                $arr_vars['k_field_kcfinder_dir'] = $dirname;
+            $dirname = '';
+            $data = (string)$f->data;
+            if( $data !== '' && $data[0]==':' ){ // if local
+                $pi = $FUNCS->pathinfo( substr($data, 1) );
+                $dirname = ( $pi['dirname'] && $pi['dirname'] !== '.' ) ? $pi['dirname'] : '';
             }
-            else{
-                $arr_vars['k_field_use_kcfinder'] = '0';
-            }
+            $arr_vars['k_field_kcfinder_dir'] = $dirname;
+            $arr_vars['k_field_browse_url'] = K_ADMIN_URL . 'media-browser.php?' . http_build_query( array(
+                'type'   => 'file',
+                'KField' => $input_id,
+                'dir'    => $dirname,
+                'nonce'  => $FUNCS->create_nonce( 'media_manager' ),
+            ) );
             KField::add_browse_js();
 
             $CTX->set_all( $arr_vars );
@@ -1145,24 +1012,21 @@
 
         function validate(){
             global $FUNCS;
-            if( $this->k_inactive ) return true;
+            // Security: Never bypass CAPTCHA validation via client-controlled k_inactive
+        if( $this->k_inactive && $this->k_type != 'captcha' ) return true;
 
             if( $this->k_type=='captcha' ){
                 if ( session_id() == '' ) { // session needed for validation
                     session_start();
                 }
                 $var = 'securimage_code_value'.$this->captcha_num;
+                $correct_code = false;
                 if( isset($_SESSION[$var]) && !empty($_SESSION[$var]) ){
-                    if( $_SESSION[$var] == strtolower(trim($this->get_data())) ){
+                    $expected = (string)$_SESSION[$var];
+                    unset( $_SESSION[$var] ); // Always invalidate immediately on attempt to prevent brute-force
+                    if( hash_equals($expected, strtolower(trim((string)$this->get_data()))) ){
                         $correct_code = true;
-                        $_SESSION[$var] = '';
                     }
-                    else{
-                        $correct_code = false;
-                    }
-                }
-                else{
-                    $correct_code = false;
                 }
 
                 if( !$correct_code ) $this->err_msg = 'Incorrect';

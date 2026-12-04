@@ -44,12 +44,7 @@
         class="btn popup-iframe <cms:if k_field_is_deleted>disabled</cms:if>"
         id="<cms:show k_field_input_id />_button"
         <cms:if k_field_is_deleted>disabled="1"</cms:if>
-        <cms:if k_field_use_kcfinder >
-            data-kc-finder="<cms:show k_field_input_id />"
-            href="<cms:show k_admin_link />includes/kcfinder/browse.php?nonce=<cms:create_nonce 'kc_finder' />&type=image<cms:if k_field_kcfinder_dir>&dir=<cms:show k_field_kcfinder_dir /></cms:if>"
-        <cms:else />
-            href="<cms:show k_admin_link />includes/fileuploader/browser/browser.html?Type=Image&KField=<cms:show k_field_input_id />"
-        </cms:if>
+        href="<cms:show k_field_browse_url />"
         type="button"
     >
         <cms:show_icon 'cloud-upload' />
@@ -61,12 +56,7 @@
             var el=$('#<cms:show k_field_input_id />_button');
             if(!el.attr('idx')){
                 COUCH.bindPopupImage( $('#<cms:show k_field_input_id />_preview') );
-
-                <cms:if k_field_use_kcfinder >
-                    COUCH.bindPopupIframe( el, COUCH.browseKCFinderOpen, COUCH.browseKCFinderClose, 'kcfinder-iframe' );
-                <cms:else />
-                    COUCH.bindPopupIframe( el );
-                </cms:if>
+                COUCH.bindPopupIframe( el );
             }
         " />
     </cms:if>
@@ -76,24 +66,17 @@
     <cms:admin_add_js>
         $( function(){
             COUCH.bindPopupImage( COUCH.el.$content.find( ".popup-img" ) );
-
-            <cms:if k_field_use_kcfinder >
-                COUCH.bindPopupIframe( COUCH.el.$content.find( ".upload-group>.popup-iframe" ), COUCH.browseKCFinderOpen, COUCH.browseKCFinderClose, "kcfinder-iframe" );
-            <cms:else />
-                COUCH.bindPopupIframe( COUCH.el.$content.find( ".upload-group>.popup-iframe" ) );
-            </cms:if>
+            COUCH.bindPopupIframe( COUCH.el.$content.find( ".upload-group>.popup-iframe" ) );
         });
 
-        <cms:if "<cms:not k_field_use_kcfinder />" >
-            function k_browse_result( id, fileurl ){
-                $("#" + id).val( fileurl ).trigger( "k_change" );
-                $("#" + id).val( fileurl ).trigger( "change" );
+        function k_browse_result( id, fileurl ){
+            $("#" + id).val( fileurl ).trigger( "k_change" );
+            $("#" + id).val( fileurl ).trigger( "change" );
 
-                $("#" + id + "_preview").attr( "href", fileurl );
-                $("#" + id + "_img_preview").attr( "src", fileurl );
+            $("#" + id + "_preview").attr( "href", fileurl );
+            $("#" + id + "_img_preview").attr( "src", fileurl );
 
-                $.magnificPopup.close();
-            }
-        </cms:if>
+            $.magnificPopup.close();
+        }
     </cms:admin_add_js>
 </cms:if>

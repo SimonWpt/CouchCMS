@@ -59,6 +59,8 @@
 
     class KContext{
         var $ctx = array();
+        var $script = '';
+        var $folder_info = null;
         // 'listfolders' and 'dropdownfolders' internally use 'folders' hence need a context
         // 'do_shortcodes' stores self object in $CTX hence needs a scope.
         var $support_scope = array('__ROOT__', '__embed__', 'test', 'repeat', 'hide', 'each', 'pages', 'folder', 'folders', 'listfolders', 'dropdownfolders', 'parentfolders', 'breadcrumbs', 'archives', 'form', 'paypal_processor', 'search', 'comments', 'query', 'link', 'calendar', 'weeks', 'days', 'entries', 'templates', 'capture', 'do_shortcodes', 'nested_pages', 'parent_nested_pages', 'nested_crumbs', 'menu', 'admin_menuitems', 'admin_menu', 'admin_breadcrumbs', 'admin_actions', 'admin_list_fields', 'admin_form_fields', 'admin_js_files', 'admin_css_files', 'config_list_view', 'config_form_view', 'exif', 'paginator', 'list_options', 'send_mail', 'get_custom_field', 'get_field', 'while');
@@ -265,14 +267,14 @@
                 if( $scope==2 ){
                     // search only in global scope
                     if( isset($this->ctx[0]['_scope_']) ){
-                        return $this->ctx[0]['_scope_'][$varname];
+                        return $this->ctx[0]['_scope_'][$varname] ?? null;
                     }
                 }
                 else{
                     // search only in local scope
                     for( $x=count($this->ctx)-1; $x>=0; $x-- ){
                         if( isset($this->ctx[$x]['_scope_']) ){
-                            return $this->ctx[$x]['_scope_'][$varname];
+                            return $this->ctx[$x]['_scope_'][$varname] ?? null;
                         }
                     }
                 }
@@ -402,6 +404,9 @@
         var $line_num;
         var $char_num;
         var $children = array();
+        var $__func_get_tree__ = null;
+        var $__visitor__ = null;
+        var $__optimize = null;
 
         function __construct( $type, $name='', $attr='', $text='' ){
             $this->type = $type;
@@ -519,13 +524,14 @@
                         $html = $lead. $html. '<BR>';
                     }
                     break;
-                case K_NODE_TYPE_CODE;
+                case K_NODE_TYPE_CODE:
                     $html = 'TAG: ';
                     $html .= $this->name . '  (';
                     $sep = '';
                     foreach( $this->attributes as $attr ){
                         $name = isset($attr['name'])?$attr['name']:'unnamed';
-                        $html .= $sep . $name . ' ' . $attr['op'] . ' ';
+                        $op = $attr['op'] ?? '=';
+                        $html .= $sep . $name . ' ' . $op . ' ';
                         if( $attr['value_type'] != K_VAL_TYPE_SPECIAL ){
                             $html .= htmlentities($attr['value']);
                             ($attr['value_type']=='literal') ? $type='literal' : $type='variable';
@@ -556,6 +562,7 @@
         var $str;
         var $line_num;
         var $pos;
+        var $state;
         var $id_prefix;
         var $DOM;
         var $curr_node;
@@ -649,7 +656,7 @@
                                     $attr['op'] = '=';
                                 }
 
-                                if( $attr['value_type'] == K_VAL_TYPE_LITERAL ){
+                                if( ($attr['value_type'] ?? null) == K_VAL_TYPE_LITERAL ){
                                     $quote_type = $attr['quote_type'];
                                     $attr['value'] = str_replace( '\\'.$quote_type, $quote_type, $attr['value'] );
                                 }
@@ -661,8 +668,8 @@
                             $brackets_count = 0;
 
                             // skip the newline immediately following this tag
-                            if( $this->str[$this->pos+1]=="\r" ){ $this->pos++; }
-                            if( $this->str[$this->pos+1]=="\n" ){ $this->pos++; }
+                            if( ($this->str[$this->pos+1] ?? '') === "\r" ){ $this->pos++; }
+                            if( ($this->str[$this->pos+1] ?? '') === "\n" ){ $this->pos++; }
 
                             $starts = $this->pos+1;
                             $this->state = K_STATE_TEXT;
@@ -679,8 +686,8 @@
                                 unset( $this->stack[count($this->stack)-1] );
 
                                 // skip the newline immediately following this tag
-                                if( $this->str[$this->pos+1]=="\r" ){ $this->pos++; }
-                                if( $this->str[$this->pos+1]=="\n" ){ $this->pos++; }
+                                if( ($this->str[$this->pos+1] ?? '') === "\r" ){ $this->pos++; }
+                                if( ($this->str[$this->pos+1] ?? '') === "\n" ){ $this->pos++; }
 
                                 $starts = $this->pos+1;
                                 $this->state = K_STATE_TEXT;
@@ -695,7 +702,7 @@
                                     $starts = $this->pos+1;
                                     $this->state = K_STATE_ATTR_NAME;
                                 }
-                                elseif( ($c=='>') || ($c=='/' && $this->str[$this->pos+1]=='>') ){
+                                elseif( ($c=='>') || ($c=='/' && ($this->str[$this->pos+1] ?? '')=='>') ){
                                     $tag_name = substr( $this->str, $starts, $this->pos-$starts );
                                     if( $c=='>') $this->pos--;
                                     $this->state = K_STATE_TAG_OPEN;
@@ -751,8 +758,8 @@
                                     $this->pos--;
                                     $this->state = K_STATE_ATTR_OP;
                                 }
-                                elseif( ($c=='>') || ($c=='/' && $this->str[$this->pos+1]=='>') ){
-                                    if( isset($attr) && in_array($attr['op'], $this->logical_ops) ){
+                                elseif( ($c=='>') || ($c=='/' && ($this->str[$this->pos+1] ?? '')=='>') ){
+                                    if( isset($attr['op']) && in_array($attr['op'], $this->logical_ops) ){
                                         $this->raise_error( "ATTRIB_NAME: Orphan \"".$attr['op'] ."\"", $this->line_num, $this->pos );
                                     }
                                     if( $this->pos != $starts ){
@@ -1050,8 +1057,9 @@
         }
 
         function is_logical_op(){
-            $op = $this->str[$this->pos];
-            if( in_array($op . $this->str[$this->pos+1], $this->logical_ops) ) return $op;
+            $op = $this->str[$this->pos] ?? '';
+            $next = $this->str[$this->pos+1] ?? '';
+            if( in_array($op . $next, $this->logical_ops) ) return $op;
             return false;
         }
 

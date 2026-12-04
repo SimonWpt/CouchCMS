@@ -72,7 +72,7 @@ function ConvertToXmlAttribute( $value )
 
 	if ( strtoupper( substr( $os, 0, 3 ) ) === 'WIN' || FindBadUtf8( $value ) )
 	{
-		return ( utf8_encode( htmlspecialchars( $value ) ) ) ;
+		return mb_convert_encoding( htmlspecialchars( (string)$value, ENT_QUOTES, 'UTF-8' ), 'UTF-8', 'ISO-8859-1' );
 	}
 	else
 	{

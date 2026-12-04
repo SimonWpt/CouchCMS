@@ -61,13 +61,13 @@
         function __construct( $type, $name='', $attr='', $text='', $cleanXSS=0, $for_comments=0, $safe_tags=null ){
             global $FUNCS;
 
-            if( $name[0]=='/' ){
+            if( $name !== '' && $name[0]=='/' ){
                 $this->is_end_tag = 1;
                 $name = trim( substr($name, 1) );
             }
-            elseif( substr($attr[0], -1) == '/' ){
+            elseif( isset($attr[0]) && substr((string)$attr[0], -1) == '/' ){
                 $this->is_self_closing = 1;
-                $attr[0] = substr( $attr[0], 0, -1 );
+                $attr[0] = substr( (string)$attr[0], 0, -1 );
             }
             elseif( in_array($name, $this->self_closing_tags) ){
                 $this->is_self_closing = 1;
@@ -222,6 +222,7 @@
         function get_HTML( $level=0 ){
             if( $this->is_ignored ) return;
 
+            $html = '';
             switch( $this->type ){
                 case K_NODE_TYPE_ROOT:
                     foreach( $this->children as $node ){
@@ -376,7 +377,8 @@
                                     $text = substr( $text, 0, -(strlen($text)-$matches[0][1]) );
                                 }
 
-                                $this->add_child( new KHTMLNode( K_NODE_TYPE_TEXT, '', '', $text, $this->cleanXSS, $this->for_comments ) );
+                                $txtNode = new KHTMLNode( K_NODE_TYPE_TEXT, '', '', $text, $this->cleanXSS, $this->for_comments );
+                                $this->add_child( $txtNode );
                                 break 2;
                             }
                             $text = substr( $this->str, $start, $tag->char_num-$start );
@@ -443,7 +445,10 @@
 
             while( 1==1 ){
                 $res = preg_match( $pattern, $this->str, $matches, PREG_OFFSET_CAPTURE, $this->pos ); //We'll now require php 4.3.3
-                if( !$res ) return false;
+                if( !$res ){
+                    $false = false;
+                    return $false;
+                }
 
                 $match = $matches[0];
                 $tag = $matches[1];
