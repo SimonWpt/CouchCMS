@@ -144,7 +144,8 @@
                                         'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec');
                 }
 
-                if( strlen($date) ){
+                $yy = $mm = $dd = '';
+                if( strlen((string)$date) ){
                     $yy = substr( $date, 0, 4 );
                     $mm = substr( $date, 5, 2 );
                     $dd = substr( $date, 8, 2 );
@@ -289,17 +290,18 @@
             if( $this->deleted || $this->k_inactive ) return; // no need to store
             if( is_null($this->orig_data) ) $this->orig_data = $this->data;
 
+            $year = $month = $day = $hour = $min = $sec = $am_pm = '';
             if( is_array($post_val) ){
-                $year   = $post_val['year'];
-                $month  = $post_val['month'];
-                $day    = $post_val['day'];
-                $hour   = $post_val['hour'];
-                $min    = $post_val['min'];
-                $sec    = $post_val['sec'];
-                $am_pm  = $post_val['am_pm'];
+                $year   = (string)($post_val['year'] ?? '');
+                $month  = (string)($post_val['month'] ?? '');
+                $day    = (string)($post_val['day'] ?? '');
+                $hour   = (string)($post_val['hour'] ?? '');
+                $min    = (string)($post_val['min'] ?? '');
+                $sec    = (string)($post_val['sec'] ?? '');
+                $am_pm  = (string)($post_val['am_pm'] ?? '');
             }
-            elseif( strlen(trim($post_val)) ){
-                $post_val = trim( $post_val );
+            elseif( strlen(trim((string)$post_val)) ){
+                $post_val = trim( (string)$post_val );
 
                 $year   = substr( $post_val, 0, 4 );
                 $month  = substr( $post_val, 5, 2 );

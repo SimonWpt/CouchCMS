@@ -52,6 +52,7 @@
         var $cached_files = array(); // for use of smart_embed tag
         var $cached_nested_pages = array();
         var $cached_pretty_tplnames = array();
+        var $cached_subtpl_fields = null;
         var $cached_settings = null;
 
         var $_t = array(); // translated strings
@@ -573,6 +574,7 @@
             // The digits must be chosen such at their ASCII codes are increasing.
             // This means we can not use the traditional base-64 digit set. */
             $zDigit = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz|~";
+            $z = '';
 
             if( $r<0.0 ){
                 $neg = 1;
@@ -609,8 +611,8 @@
             }
             $z .= $zDigit[($exp>>6)&0x3f];
             $z .= $zDigit[$exp & 0x3f];
+            $cnt = 0;
             while( $r>0.0 && $cnt<10 ){
-                $digit;
                 $r *= 64.0;
                 $digit = (int)$r;
                 $z .= $zDigit[$digit & 0x3f];
@@ -843,7 +845,8 @@
             }
             else{
 
-                $tree = new KNestedPage( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $tpl_name, new KError()/*dummy*/ );
+                $dummy_err = new KError();
+                $tree = new KNestedPage( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $tpl_name, $dummy_err );
                 $tree->set_sort( $orderbyfield, $order );
                 $tree->crumbs = null; // will be filled, if required, by calling tags e.g. 'nested_pages'.
 
@@ -984,11 +987,11 @@
             }
 
             // normalize parameters to match 'menuitem' structure
-            $params['title'] = $params['label'];  unset( $params['label'] );
-            $params['menu_text'] = $params['desc'];  unset( $params['desc'] );
-            $params['weight'] = $params['order'];  unset( $params['order'] );
-            $params['parent'] = $params['group'];  unset( $params['group'] );
-            $params['show_in_menu'] = !($params['skip']);  unset( $params['skip'] );
+            $params['title'] = $params['label'] ?? '';  unset( $params['label'] );
+            $params['menu_text'] = $params['desc'] ?? '';  unset( $params['desc'] );
+            $params['weight'] = $params['order'] ?? 0;  unset( $params['order'] );
+            $params['parent'] = $params['group'] ?? '';  unset( $params['group'] );
+            $params['show_in_menu'] = empty($params['skip']);  unset( $params['skip'] );
 
             $this->_register_menuitem( $params, 'admin_form_fields', 'add_form_field' );
         }
@@ -1032,28 +1035,28 @@
 
             // sanitize params
             $menuitem['id'] = $id++;
-            $menuitem['name'] = trim( $menuitem['name'] );
+            $menuitem['name'] = trim( (string)$menuitem['name'] );
             if( !$menuitem['name'] ) {die("ERROR: function $func_name() requires a 'name' attribute");}
             if( array_key_exists($menuitem['name'], $this->$array_name) ){ ob_end_clean(); die( "ERROR: function $func_name(): '".$menuitem['name']."' already registered" ); }
-            $menuitem['title'] = trim( $menuitem['title'] );
+            $menuitem['title'] = trim( (string)$menuitem['title'] );
             if( !strlen($menuitem['title']) )$menuitem['title'] = $menuitem['name'];
-            $menuitem['desc'] = trim( $menuitem['desc'] );
-            $menuitem['parent'] = trim( $menuitem['parent'] );
+            $menuitem['desc'] = trim( (string)$menuitem['desc'] );
+            $menuitem['parent'] = trim( (string)$menuitem['parent'] );
             $menuitem['is_header'] = ( $menuitem['is_header']==1 ) ? 1 : 0;
             $menuitem['show_in_menu'] = ( $menuitem['show_in_menu']==0 ) ? 0 : 1;
             $menuitem['weight'] = intval( $menuitem['weight'] );
-            $menuitem['href'] = trim( $menuitem['href'] );
+            $menuitem['href'] = trim( (string)$menuitem['href'] );
             if( !is_array($menuitem['route']) )$menuitem['route'] = array();
 
-            $menuitem['type'] = trim( $menuitem['type'] );
-            $menuitem['class'] = trim( $menuitem['class'] );
-            $menuitem['target'] = trim( $menuitem['target'] );
-            $menuitem['confirmation_msg'] = trim( $menuitem['confirmation_msg'] );
+            $menuitem['type'] = trim( (string)$menuitem['type'] );
+            $menuitem['class'] = trim( (string)$menuitem['class'] );
+            $menuitem['target'] = trim( (string)$menuitem['target'] );
+            $menuitem['confirmation_msg'] = trim( (string)$menuitem['confirmation_msg'] );
             $menuitem['no_wrapper'] = ( $menuitem['no_wrapper']==1 ) ? 1 : 0;
             $menuitem['is_custom'] = ( $menuitem['is_custom']==1 ) ? 1 : 0;
-            $menuitem['html'] = trim( $menuitem['html'] );
-            $menuitem['render'] = trim( $menuitem['render'] );
-            $menuitem['args'] = trim( $menuitem['args'] );
+            $menuitem['html'] = trim( (string)$menuitem['html'] );
+            $menuitem['render'] = trim( (string)$menuitem['render'] );
+            $menuitem['args'] = trim( (string)$menuitem['args'] );
 
             $menuitem['is_compound'] = ( $menuitem['is_compound']==1 ) ? 1 : 0;
             $menuitem['hide'] = ( $menuitem['hide']==1 ) ? 1 : 0;
@@ -2963,10 +2966,10 @@ OUT;
                         $user_id = $AUTH->user->id;
                     }
                     else{
-                        $name = trim( $this->cleanXSS(strip_tags($_POST['k_author'])) );
-                        $email = trim( $this->cleanXSS(strip_tags($_POST['k_email'])) );
+                        $name = trim( $this->cleanXSS(strip_tags((string)($_POST['k_author'] ?? ''))) );
+                        $email = trim( $this->cleanXSS(strip_tags((string)($_POST['k_email'] ?? ''))) );
 
-                        $link = trim( strip_tags($_POST['k_link']) );
+                        $link = trim( strip_tags((string)($_POST['k_link'] ?? '')) );
                         $link = preg_match( '@^(?:https?:\/\/|www\.)[^/]+@i', $link ) ? $link : '';
                         $link = substr( $link, 0, 3 ) == 'www' ? 'http://'.$link : $link;
                         if( $link ){
@@ -3647,7 +3650,7 @@ OUT;
 
             if( $masterpage!='' ){
 
-                $routes = $this->routes[$masterpage];
+                $routes = $this->routes[$masterpage] ?? array();
                 if( is_array($routes) && count($routes) ){
 
                     $found = 0;
@@ -3682,7 +3685,7 @@ OUT;
                         // execute filters if any (the filters can set $route->resolved_values to, e.g., objects from ids etc.)
                         $str_filters = $route->filters; // e.g. 'test=1,abc,3 | test2 | test3=xyz'
 
-                        if( strlen($str_filters) ){
+                        if( strlen((string)$str_filters) ){
                             $arr_filters = array_filter( array_map("trim", preg_split( "/(?<!\\\)\\|/", $str_filters )) ); // split on unescaped '|'
 
                             foreach( $arr_filters as $filter ){
@@ -4222,7 +4225,7 @@ OUT;
                         $var[$k] = $this->serialize($v, 1);
                     }
                     else {
-                        $var[$k] = base64_encode($v);
+                        $var[$k] = base64_encode((string)$v);
                     }
                 }
                 return $var;

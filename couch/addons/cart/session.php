@@ -101,7 +101,7 @@
         function get_var( $name ){
             $name = trim( $name );
             if( $name ){
-                return $_SESSION[$name];
+                return $_SESSION[$name] ?? null;
             }
         }
 
@@ -123,7 +123,7 @@
         function get_flash( $name ){
             $name = trim( $name );
             if( $name ){
-                return $this->old_msgs[$name];
+                return $this->old_msgs[$name] ?? null;
             }
         }
 

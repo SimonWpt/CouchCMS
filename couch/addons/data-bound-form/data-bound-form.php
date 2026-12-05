@@ -46,6 +46,7 @@
 
             // handle params
             $arr_known_params = array( '_invalidate_cache'=>'0', '_auto_title'=>'0', '_token'=>'', '_fields'=>'' );
+            $_set_errors_in_context = '0';
             if( $node->name=='db_persist' ){
                 $arr_known_params = array_merge( $arr_known_params, array('_masterpage'=>'', '_mode'=>'', '_page_id'=>'', '_separator'=>'|', '_set_errors_in_context'=>'0', '_sub_template'=>'') );
             }
@@ -309,6 +310,7 @@
             if( $node->name=='db_persist' ){ $pg->destroy(); unset( $pg ); }
 
             // call the children
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -548,6 +550,11 @@
                 if( is_null($pg) ) return;
             }
 
+            $html = '';
+            $arr_names = array();
+            $arr_types = array();
+            $neg = 0;
+            $neg_types = 0;
             if( !$pg->error ){
                 if( $names ){
                     // Negation?
@@ -662,10 +669,10 @@
                     $vars['system'] = $f->system;
                     $vars['udf'] = $f->udf;
                     $vars['modified'] = (int)$f->modified;
-                    $vars['orig_data'] = $f->orig_data;
+                    $vars['orig_data'] = $f->orig_data ?? '';
 
                     // udf params
-                    if( strlen($f->custom_params) ){
+                    if( strlen((string)($f->custom_params ?? '')) ){
                         $arr_params = $FUNCS->unserialize($f->custom_params);
                         if( is_array($arr_params) && count($arr_params) ){
                             foreach( $arr_params as $k=>$v ){

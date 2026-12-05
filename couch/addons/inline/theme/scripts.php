@@ -1,8 +1,8 @@
 <?php
 if ( !defined('K_COUCH_DIR') ) die(); // cannot be loaded directly
 ?>
-<link rel="stylesheet" href="<?php echo K_ADMIN_URL; ?>includes/quill/quill.bubble.css?v=<?php echo K_CMS_BUILD; ?>">
-<script src="<?php echo K_ADMIN_URL; ?>includes/quill/quill.js?v=<?php echo K_CMS_BUILD; ?>"></script>
+<link rel="stylesheet" href="<?php echo K_ADMIN_URL; ?>includes/quill/quill.bubble.css?v=<?php echo K_COUCH_BUILD; ?>">
+<script src="<?php echo K_ADMIN_URL; ?>includes/quill/quill.js?v=<?php echo K_COUCH_BUILD; ?>"></script>
 <script>
 document.addEventListener("DOMContentLoaded", function() {
     var nodes = document.querySelectorAll("[data-k-inline]");

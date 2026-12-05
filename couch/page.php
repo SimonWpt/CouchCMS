@@ -40,6 +40,7 @@
     require_once( K_COUCH_DIR.'field.php' );
     require_once( K_COUCH_DIR.'folder.php' );
 
+    #[\AllowDynamicProperties]
     class KWebpage{
         var $tpl_name = null;
         var $tpl_title;
@@ -60,6 +61,13 @@
         var $tpl_parent = '';
         var $tpl_icon = '';
         var $tpl_has_globals = 0;
+        var $tpl_folder_masterpage = '';
+        var $tpl_comment_masterpage = '';
+        var $tpl_routable = 0;
+        var $tpl_has_subtemplates = 0;
+        var $tpl_subtpl_selector_label = '';
+        var $tpl_subtpl_selector_is_advanced = 0;
+        var $__args = array();
 
         var $id = null;
         var $template_id = null;
@@ -117,6 +125,7 @@
 
         var $forms = array();
         var $form_num = 0;
+        var $captcha_num = 0;
 
         var $content_type; //can be optionally set by script via 'content_type' tag
 
@@ -211,7 +220,7 @@
                 }
             }
             else{
-                if( array_key_exists( $this->tpl_id, $FUNCS->cached_templates ) ){
+                if( !is_null($this->tpl_id) && array_key_exists( $this->tpl_id, $FUNCS->cached_templates ) ){
                     $rec = $FUNCS->cached_templates[$this->tpl_id];
                 }
                 else{
@@ -231,7 +240,7 @@
             }
 
             // custom template params
-            $custom_params = $rec['custom_params'];
+            $custom_params = (string)($rec['custom_params'] ?? '');
             if( strlen($custom_params) ){
                 $custom_params = $FUNCS->unserialize($custom_params);
             }
@@ -546,7 +555,8 @@
             global $FUNCS;
 
             if( $this->tpl_nested_pages ){
-                $this->folders = new KFolder( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $tpl_name, new KError()/*dummy*/ );
+                $dummy_err = new KError();
+                $this->folders = new KFolder( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $this->tpl_name, $dummy_err );
                 return;
             }
             $this->folders = &$FUNCS->get_folders_tree( $this->tpl_id, $this->tpl_name, 'name', 'asc' );
@@ -901,6 +911,9 @@
             $DB->begin();
 
             $this->__args = func_get_args();
+            $last_id = 0;
+            $reset_weights_of = 0;
+            $refresh_tree = 0;
 
             // HOOK: page_presave
             // the save process is about to begin.
@@ -1273,15 +1286,16 @@
 
                     if( $v['type']=='text' ){
                         $data_table = K_TBL_DATA_TEXT;
+                        $is_not_searchable = !empty($v['not_searchable']);
                         if( isset($v['search_data']) ){ // presence of this signifies it is a udf
-                            $arr_custom_update['search_value'] = ( $v['not_searchable']==1 ) ? '' : $FUNCS->strip_tags( $v['search_data'] );
+                            $arr_custom_update['search_value'] = $is_not_searchable ? '' : $FUNCS->strip_tags( $v['search_data'] );
                         }
                         else{ // core types
-                            if( $v['strip_domain'] && substr($v['data'], 0, 1)==':' ){
-                                $arr_custom_update['search_value'] = ( $v['not_searchable']==1 ) ? '' : substr( $v['data'], 1 ); //..or should the entire path be stripped?
+                            if( !empty($v['strip_domain']) && substr($v['data'], 0, 1)==':' ){
+                                $arr_custom_update['search_value'] = $is_not_searchable ? '' : substr( $v['data'], 1 ); //..or should the entire path be stripped?
                             }
                             else{
-                                $arr_custom_update['search_value'] = ( $v['not_searchable']==1 ) ? '' : $FUNCS->strip_tags( $v['data'] ); //TODO: strip shortcodes
+                                $arr_custom_update['search_value'] = $is_not_searchable ? '' : $FUNCS->strip_tags( $v['data'] ); //TODO: strip shortcodes
                             }
                         }
                     }

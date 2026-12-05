@@ -53,6 +53,7 @@
             if( $ignore ) return;
             $hide = ( $hide==1 ) ? 1 : 0;
 
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -427,6 +428,10 @@
             $token = trim( $token );
             $is_json = ( $is_json==1 ) ? 1 : 0;
             $is_regex = ( $is_regex==1 ) ? 1 : 0;
+            $html = '';
+            $arr_vars = null;
+            $use_preg = 0;
+            $regex = '';
 
             if( $is_json && !is_array($var) ){ $var = $FUNCS->json_decode( $var ); }
 
@@ -574,6 +579,8 @@
         function embed( $params, $node ){
             global $CTX;
 
+            $has_context = 0;
+            $_content = '';
             $act = strtolower( trim($params[0]['lhs']) );
             $snippet = $params[0]['rhs'];
             if( $snippet ){
@@ -1158,6 +1165,7 @@
 
         function k_while( $params, $node ){
             global $FUNCS, $CTX;
+            $html = '';
             $children = $node->children;
 
             $safety = 0;
@@ -1188,6 +1196,7 @@
             $end = $startcount + $count;
             $safety = 0;
 
+            $html = '';
             $children = $node->children;
             for( $x=$startcount; $x<$end; $x++ ){
                 if( ++$safety > 1000 ){ die("Infinite repeat loop"); }
@@ -1458,7 +1467,7 @@
                 $attr['k_type'] = $attr['type']; unset( $attr['type'] );
                 $attr['k_order'] = $attr['order']; unset( $attr['order'] );
                 $attr['k_separator'] = $attr['separator']; unset( $attr['separator'] );
-                $attr['k_group'] = ($attr['type']=='group') ? '' : $attr['group']; unset( $attr['group'] );
+                $attr['k_group'] = ($attr['k_type']=='group') ? '' : $attr['group']; unset( $attr['group'] );
                 $attr['_html'] = $tag;
 
                 $attr['col_width'] = abs( (int)$attr['col_width'] );
@@ -1521,6 +1530,7 @@
                 }
             }
 
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -1539,6 +1549,7 @@
                         // Check if any core attribute has been modified
                         $modified = $prev_value = $prev_udf_values = array();
                         foreach( $attr as $k=>$v ){
+                            if( $k=='col_width' || $k=='input_width' ) continue; // only stored in repeatable schema, not K_TBL_FIELDS columns
                             if( $k=='desc' || $k=='type' || $k=='order' || $k=='group' || $k=='separator') $k = 'k_'.$k; //MySQL has problems with these names
                             $trimmed = trim( (string)$v );
                             if( ($field->$k ?? null) != $trimmed ){
@@ -1833,7 +1844,7 @@
                     }
 
                     if( !$hidden && !($PAGE->is_master && $PAGE->tpl_is_clonable) ){
-                        if( !($field->k_type=='hidden' || $field->k_type=='message' || $field->k_type=='group') ){
+                        if( isset($f) && !($f->k_type=='hidden' || $f->k_type=='message' || $f->k_type=='group') ){
                             return $f->default_data;
                         }
                     }
@@ -1938,7 +1949,7 @@
                     }
 
                     // any custom params added, removed or modified?
-                    $custom_params = $rec['custom_params'];
+                    $custom_params = (string)($rec['custom_params'] ?? '');
                     if( strlen($custom_params) ){
                         $custom_params = $FUNCS->unserialize($custom_params);
                     }
@@ -1946,7 +1957,7 @@
                     $prev_custom_values = array();
                     foreach( $attr_custom as $k=>$v ){
                         if( !array_key_exists($k, $custom_params) || $custom_params[$k]!=$v ){
-                            $prev_custom_values[$k] = $custom_params[$k];
+                            $prev_custom_values[$k] = $custom_params[$k] ?? null;
                         }
                     }
                     foreach( $custom_params as $k=>$v ){
@@ -1965,7 +1976,7 @@
                         $rs2 = $DB->update( K_TBL_TEMPLATES, $modified, "id='" . $DB->sanitize( $PAGE->tpl_id ). "'" );
                         if( $rs2==-1 ) die( "ERROR: Tag: '.$node->name.' Unable to save modified template attribute" );
 
-                        if( $reset_weights ){
+                        if( !empty($reset_weights) ){
                             // serialize access.. lock template before getting tree
                             $DB->update( K_TBL_TEMPLATES, array('description'=>$DB->sanitize( $rs[0]['description'] )), "id='" . $DB->sanitize( $PAGE->tpl_id ) . "'" );
                             $PAGE->reset_weights_of(); // entire tree
@@ -2691,6 +2702,7 @@
 
                 // add the '+' for boolean search
                 $sep = "";
+                $bool_keywords = '';
                 $keywords = explode( ' ', $keywords );
                 foreach( $keywords as $kw ){
                     $kw = trim( $kw );
@@ -2772,7 +2784,7 @@
 
                 // if being invoked on a page which has been loaded via comment_id,
                 // need to calculate the page (of paginated comments) where this comment will appear
-                if( $PAGE->comment_id && $page_id==$PAGE->id ){
+                if( is_object($PAGE) && !empty($PAGE->comment_id) && $page_id==$PAGE->id ){
                     $parent_id = $PAGE->id;
                     $tmp_sql = "page_id='" . $DB->sanitize( $parent_id )."' and ";
                     $tmp_sql .= "approved=1 and ";
@@ -2948,6 +2960,7 @@
             // append querystring params, if any
             $page_link = $FUNCS->get_qs_link( $page_link, array($qs_param) );
             $paginated = 0;
+            $pgn_prev_link = $pgn_next_link = $pgn_cur_link = '';
 
             if( $total_rows > $limit ){
                 $paginated = 1;
@@ -3114,7 +3127,7 @@
                 $keywords = trim( $keywords );
             }
             else{
-                $keywords = trim( $_GET['s'] );
+                $keywords = trim( (string)($_GET['s'] ?? '') );
             }
             // is something being searched?
             if( !$keywords ) return;
@@ -3127,6 +3140,7 @@
             if( !strlen($keywords) ) return;
 
             // delegate to 'pages' tag
+            $added = 0;
             for( $x=0; $x<count($params); $x++ ){
                 $param = &$params[$x];
                 if( strtolower($param['lhs'])=='keywords' ){
@@ -3220,6 +3234,7 @@ FORM;
                 $ignore = array_map( "trim", $ignore );
             }
 
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -3279,6 +3294,7 @@ FORM;
 
             // Trim off leading and trailing spaces
             $str_utf = trim( $str_utf );
+            $sep = '';
 
             if( $truncate_chars ){
                 $html = $FUNCS->excerpt( $str_utf, $count, $trail );
@@ -3615,7 +3631,8 @@ FORM;
                 $CTX->set( 'k_show_folder_count', 0 );
             }
             else{
-                $root = new KFolder( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $tpl_name, new KError('dummy') );
+                $dummy_err = new KError('dummy');
+                $root = new KFolder( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $tpl_name, $dummy_err );
                 $folders->visit( array($this, '_folders_visitor_flat'), $root, $node, $depth, 0 /*extended info */, $exclude );
                 $root->set_sort( $orderby, $order );
                 $root->sort( 1 );
@@ -3674,10 +3691,11 @@ FORM;
         function _folders_visitor( &$folder, &$html, &$node ){
             global $CTX;
 
-            if( $node->_paginate ){
+            if( !empty($node->_paginate) ){
                 $this->_set_pagination_context( $node );
             }
 
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -4180,7 +4198,7 @@ FORM;
         function _nested_pages_visitor( &$item, &$html, &$node ){
             global $CTX;
 
-            if( $node->_paginate ){
+            if( !empty($node->_paginate) ){
                 $this->_set_pagination_context( $node );
             }
 
@@ -4199,6 +4217,7 @@ FORM;
                 }
             }
 
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -4256,6 +4275,9 @@ FORM;
 
             // retrieve the extra info passed
             $extra = $node->extra;
+            $class = '';
+            $id = '';
+            $target = '';
 
 
             if( $CTX->get('k_level_start', 1) ){
@@ -4337,6 +4359,7 @@ FORM;
             }
 
             $arr = $tree->get_parents( $page_name );
+            $html = '';
             if( is_array($arr) ){
                 $level = 0;
                 for( $x=count($arr)-1; $x>=$skip_child; $x-- ){
@@ -4373,6 +4396,7 @@ FORM;
             extract( $attr );
 
             // delegate to 'nested_pages'
+            $html = '';
             $crumbs = $this->nested_pages( $params, $node, 2 );
             if( is_array($crumbs) ){
                 if( count($node->children) ){
@@ -5389,6 +5413,12 @@ FORM;
             $anchor = '1';
             $charset = K_CHARSET; //accept-charset
             $add_security_token = '';
+            $validate_bound = null;
+            $sub_html = '';
+            $sub_template = '';
+            $masterpage = '';
+            $nonce = '';
+            $token = '';
             for( $x=0; $x<count($params); $x++ ){
                 $attr = strtolower(trim($params[$x]['lhs']));
                 if( $attr=='name' ){
@@ -5750,6 +5780,29 @@ FORM;
             $extra = '';
             $name = '';
             $id = '';
+            $style = '';
+            $width = '';
+            $height = '';
+            $no_js = null;
+            $simple_mode = null;
+            $label = '';
+            $desc = '';
+            $value = '';
+            $required = '0';
+            $validator = '';
+            $validator_msg = '';
+            $separator = '';
+            $val_separator = '';
+            $opt_values = '';
+            $opt_selected = '';
+            $html_before = '';
+            $html_after = '';
+            $format = '';
+            $reload_text = '';
+            $allowed_html_tags = '';
+            $trust_mode = null;
+            $strip_tags = 0;
+            $not_active = null;
             for( $x=0; $x<count($params); $x++ ){
                 $attr = strtolower(trim($params[$x]['lhs']));
                 if( in_array($attr, $core_attr) ){
@@ -5896,7 +5949,7 @@ FORM;
                         $var_name = 'f_'.$var_name; // hack for admin-panel's unfortunate naming of fields
                     }
 
-                    ( $form_method=='post' ) ? $f->store_posted_changes($_POST[$var_name]) : $f->store_posted_changes($_GET[$var_name]);
+                    ( $form_method=='post' ) ? $f->store_posted_changes($_POST[$var_name] ?? null) : $f->store_posted_changes($_GET[$var_name] ?? null);
                 }
             }
 
@@ -5976,6 +6029,7 @@ FORM;
             $arr_config = array( 'att'=>array(), 'alt_body'=>null );
             $CTX->set_object( '__config', $arr_config );
 
+            $msg = '';
             foreach( $node->children as $child ){
                 $msg .= $child->get_HTML();
             }
@@ -6949,6 +7003,7 @@ MAP;
             $CTX->set( 'k_prev_calendar_year', date( 'Y', $prev_date ) );
             $CTX->set( 'k_prev_calendar_month', date( 'm', $prev_date ) );
 
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }
@@ -7486,7 +7541,7 @@ MAP;
             $arr_validator_elems = array_map( "trim", explode( $separator, $validator ) );
             foreach( $arr_validator_elems as $validator_elem ){
                 $args = array_map( "trim", explode( $val_separator, $validator_elem ) );
-                $arr_validators[$args[0]] = $args[1];
+                $arr_validators[$args[0]] = $args[1] ?? '';
             }
 
             // get down to business..
@@ -7497,7 +7552,8 @@ MAP;
                 'k_type' => 'text',
                 'data' => $value,
             );
-            $f = new KFieldForm( $field_info, new stdClass() );
+            $dummy_obj = new stdClass();
+            $f = new KFieldForm( $field_info, $dummy_obj );
 
             foreach( $arr_validators as $validator=>$validator_args ){
                 if( array_key_exists($validator, $f->available_validators) ){
@@ -7553,6 +7609,8 @@ MAP;
                 $is_root = 1;
             }
 
+            $has_context = 0;
+            $_content = '';
             $act = strtolower( trim($params[0]['lhs']) );
             $snippet = $params[0]['rhs'];
             if( $snippet ){
@@ -7655,6 +7713,7 @@ MAP;
         function block_parent( $params, $node ){
             global $CTX;
 
+            $html = '';
             // find the current block being executed
             $block = &$CTX->get_object( 'cur_block', 'block', 1 );
             if( !is_null($block) ){
@@ -7703,6 +7762,7 @@ MAP;
             }
 
             // loop through the opt_values
+            $html = '';
             $count = $opt_count = 0;
             $arr_values = array_map( "trim", preg_split( "/(?<!\\\)\\".$separator."/", $opt_values ) );
             $arr_vars = array();
@@ -7895,12 +7955,13 @@ MAP;
         function func( $params, $node ){
             global $FUNCS, $CTX;
 
-            if( !count($params) || !is_null($params[0]['lhs']) ){ // anonymous function
+            $anon = 0;
+            if( !count($params) || strlen((string)($params[0]['lhs'] ?? '')) ){ // anonymous function
                 $anon = 1;
                 $_into = $_scope = '';
                 $tmp = array();
                 for( $x=0; $x<count($params); $x++ ){
-                    $attr = strtolower(trim($params[$x]['lhs']));
+                    $attr = strtolower(trim((string)($params[$x]['lhs'] ?? '')));
                     if( in_array($attr, array('_into', '_scope')) ){
                         $$attr = trim( $params[$x]['rhs'] );
                     }

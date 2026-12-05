@@ -6,6 +6,9 @@ if( !defined('K_RECAPTCHA_SITE_KEY') ) define( 'K_RECAPTCHA_SITE_KEY', '' );
 if( !defined('K_RECAPTCHA_SECRET_KEY') ) define( 'K_RECAPTCHA_SECRET_KEY', '' );
 
 class KReCaptchaForm extends KUserDefinedFormField{
+    var $theme = 'light';
+    var $size = 'normal';
+
     static function handle_params( $params, $node ){
         global $FUNCS;
         $attr = $FUNCS->get_named_vars(

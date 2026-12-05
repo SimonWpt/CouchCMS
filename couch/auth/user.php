@@ -55,6 +55,7 @@
         var $fields = array();
 
         var $_template_locked = 0;
+        var $_assoc_page = null;
 
         function __construct( $id='', $is_numeric=0 ){
             global $FUNCS, $DB;
@@ -230,7 +231,7 @@
             $pwd = $f->get_data();
             $f = &$this->fields[6];
             $pwd2 = $f->get_data();
-            if( trim($pwd)!=trim($pwd2) ){
+            if( trim((string)$pwd)!=trim((string)$pwd2) ){
                 $errors++;
                 $f->err_msg = 'Does not match New Password';
             }

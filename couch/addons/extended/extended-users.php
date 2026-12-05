@@ -45,7 +45,7 @@
 
             if( !strlen($this->users_tpl) ){
                 $user->_assoc_page = '';
-                return;
+                return $user->_assoc_page;
             }
 
             // custom template is set. Pass it through some sanity checks
@@ -275,12 +275,12 @@
                 $user->populate_fields();
 
                 // sync data from page to user
-                $title = trim( $pg->_fields['k_page_title']->get_data() );
-                $name = trim( $pg->_fields['k_page_name']->get_data() );
-                $email = trim( $pg->_fields['extended_user_email']->get_data() );
-                $date = trim( $pg->_fields['k_publish_date']->get_data() );
-                $pwd = trim( $pg->_fields['extended_user_password']->get_data() );
-                $pwd2 = trim( $pg->_fields['extended_user_password_repeat']->get_data() );
+                $title = trim( (string)$pg->_fields['k_page_title']->get_data() );
+                $name = trim( (string)$pg->_fields['k_page_name']->get_data() );
+                $email = trim( (string)$pg->_fields['extended_user_email']->get_data() );
+                $date = trim( (string)$pg->_fields['k_publish_date']->get_data() );
+                $pwd = trim( (string)$pg->_fields['extended_user_password']->get_data() );
+                $pwd2 = trim( (string)$pg->_fields['extended_user_password_repeat']->get_data() );
 
                 $user->fields[0]->store_posted_changes( $name );
                 $user->fields[1]->store_posted_changes( $title );

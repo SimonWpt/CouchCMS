@@ -70,10 +70,10 @@
         function get_data( $for_ctx=0 ){
             global $Config;
 
-        $data = trim( $this->data );
-        if( !strlen($data) ) $data = trim( $this->default_data );
+        $data = trim( (string)$this->data );
+        if( !strlen($data) ) $data = trim( (string)$this->default_data );
 
-        if( $data[0]==':' ){ // if marker
+        if( isset($data[0]) && $data[0]==':' ){ // if marker
         $data = substr( $data, 1 );
         $folder = ( $this->k_type=='jcropthumb' ) ? 'image' : $this->k_type;
         $domain_prefix = $Config['k_append_url'] . $Config['UserFilesPath'] . $folder . '/';
@@ -156,6 +156,7 @@
             $FUNCS->load_css( JCROP_URL . 'assets/jquery.Jcrop.min.css' );
             $FUNCS->load_css( JCROP_URL . 'assets/jcropthumb.css' );
 
+            $html = '';
             if( $this->show_preview ){
                 $html .= '<div class="img-preview">';
                 $html .= '<a id="'.$input_id.'_preview" href="'.$tb_preview.'" class="popup-img">';

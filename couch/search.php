@@ -76,6 +76,7 @@
                     }
 
                     // does this range intersect with any existing range?
+                    $exists = 0;
                     for( $x=0; $x<count($existing_ranges); $x++ ){
                         $r = &$existing_ranges[$x];
                         // if so and it does not already contain this keyword, use existing

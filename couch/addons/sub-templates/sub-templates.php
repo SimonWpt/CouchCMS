@@ -111,7 +111,7 @@
         static function template_tag_end( $params, $node ){
             global $FUNCS, $PAGE, $CTX, $DB;
 
-            $data = $node->_subtpl_data;
+            $data = $node->_subtpl_data ?? null;
             if( !is_array($data) ){ return; }
 
             $f = $PAGE->_fields[self::subtpl_selector];
@@ -467,7 +467,7 @@
             global $FUNCS, $DB;
             if( !$pg->tpl_has_subtemplates ){ return; }
 
-            if( $pg->id && is_array($FUNCS->cached_subtpl_fields) ){
+            if( !empty($pg->id) && is_array($FUNCS->cached_subtpl_fields) ){
                 $rs = $DB->select( K_TBL_FIELDS.' f INNER JOIN '.K_TBL_TEMPLATES.' t ON f.template_id = t.id INNER JOIN '.K_TBL_RELATIONS.' r ON r.fid=f.id', array('r.cid'), "t.id='".$DB->sanitize( $pg->tpl_id )."' AND f.name='".$DB->sanitize( self::subtpl_selector )."' AND r.pid='".$DB->sanitize( $pg->id )."'" );
                 if( count($rs) ){
                     $sub_tpl_id = $rs[0]['cid'];
@@ -750,7 +750,7 @@
             global $FUNCS, $DB;
 
             if( $pg->tpl_has_subtemplates ){
-                if( $pg->__tmp_sub_template_id ){
+                if( !empty($pg->__tmp_sub_template_id) ){
                     $f = &$pg->_fields[self::subtpl_selector];
                     if( $f ){
                         $f->store_posted_changes( $pg->__tmp_sub_template_id );
@@ -790,10 +790,10 @@
 
         static function alter_pages_form_default_fields(&$arr_default_fields, &$obj){
             global $PAGE, $FUNCS, $CTX, $DB;
-            if( !$PAGE->tpl_has_subtemplates ){ return; }
+            if( !is_object($PAGE) || !$PAGE->tpl_has_subtemplates ){ return; }
 
             if( !is_array($obj->arr_config) ){ $obj->arr_config = array(); }
-            if( !is_array($obj->arr_config['arr_fields']) ){ $obj->arr_config['arr_fields'] = array(); }
+            if( empty($obj->arr_config['arr_fields']) || !is_array($obj->arr_config['arr_fields']) ){ $obj->arr_config['arr_fields'] = array(); }
 
             $sub_template_name = $id_sub_template = $id_common = '';
             $f = $PAGE->_fields[self::subtpl_selector];
@@ -1000,7 +1000,7 @@
             global $FUNCS, $DB;
             static $cache = array();
 
-            if( $vars['k_template_has_subtemplates'] && ($vars['k_is_page'] || $vars['k_is_list_page']) && ($id = intval($vars['_sub_template'])) ){
+            if( !empty($vars['k_template_has_subtemplates']) && ($vars['k_is_page'] || $vars['k_is_list_page']) && ($id = intval($vars['_sub_template'] ?? 0)) ){
                 if( isset($cache[$id]) ){
                     $vars['k_sub_template_name'] = $cache[$id];
                 }

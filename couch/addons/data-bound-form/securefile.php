@@ -146,7 +146,8 @@
         function _render( $input_name, $input_id, $extra='', $dynamic_insertion=0 ){
             global $FUNCS, $CTX;
 
-            if( $this->data['file_id'] ){
+            $html = '';
+            if( !empty($this->data['file_id']) ){
                 $delete_caption = $this->delete_caption;
                 if( $this->show_preview && $this->_is_image($this->data['file_ext']) ){
                     $use_thumb = ( $this->use_thumb_for_preview && ($this->thumb_width || $this->thumb_height) ) ? 1 : 0;
@@ -240,7 +241,7 @@
                 if( isset($_POST[$this->_get_input_name( 'submit' )]) ) $this->refresh_form = 1;
 
                 $file = $this->_get_input_name();
-                if( $_FILES[$file]['name'] ){
+                if( !empty($_FILES[$file]['name']) ){
                     $res = $this->_process_upload( $file );
                     if( $FUNCS->is_error($res) ){
                         $this->err_msg = $this->err_msg_refresh = $res->err_msg;
@@ -253,7 +254,7 @@
             }
 
             // modified?
-            $this->modified = ( $this->orig_data['file_id'] == $this->data['file_id'] ) ? false : true;
+            $this->modified = ( ($this->orig_data['file_id'] ?? '') == ($this->data['file_id'] ?? '') ) ? false : true;
 
         }
 
@@ -266,7 +267,7 @@
                 return false;
             }
 
-            if( $this->required && !$this->data['file_id'] ){
+            if( $this->required && empty($this->data['file_id']) ){
                 $this->err_msg = $FUNCS->t('required_msg');
                 return false;
             }

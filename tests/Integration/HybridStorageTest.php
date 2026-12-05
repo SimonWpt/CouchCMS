@@ -14,6 +14,7 @@ use CouchCMS\Security\PasswordHasher;
 use CouchCMS\Storage\Filesystem\ContentFileStore;
 use CouchCMS\Storage\Filesystem\ContentSyncService;
 use CouchCMS\Storage\Filesystem\LegacyPageSyncBridge;
+use CouchCMS\Storage\Sqlite\LegacyDatabaseBridge;
 use CouchCMS\Storage\Sqlite\SqliteConnection;
 use CouchCMS\Storage\Sqlite\SqliteIndexRepository;
 use CouchCMS\Storage\Sqlite\SqliteRuntimeRepositories;
@@ -324,6 +325,45 @@ PHP);
 
         self::assertFileDoesNotExist($this->tempDir . '/content/shop.php/coffee-mug/page.json');
         self::assertSame(0, $indexRepo->aggregate('count', 'shop.php', null, AccessLevel::Anonymous->value));
+    }
+
+    public function testLegacyBridgeStripsMysqlRowLockingClauses(): void
+    {
+        $conn = new SqliteConnection($this->sqlitePath);
+        $bridge = new LegacyDatabaseBridge($this->sqlitePath, $conn);
+        $bridge->installLegacySchema('');
+
+        $id = $bridge->insert('couch_templates', [
+            'name' => 'blog.php',
+            'title' => 'Blog',
+        ]);
+        self::assertGreaterThan(0, $id);
+
+        $rowsForUpdate = $bridge->select('couch_templates', ['id', 'name'], "id='" . $id . "' FOR UPDATE");
+        self::assertCount(1, $rowsForUpdate);
+        self::assertSame('blog.php', $rowsForUpdate[0]['name']);
+
+        $rowsShareLock = $bridge->select('couch_templates', ['id', 'name'], "id='" . $id . "' LOCK IN SHARE MODE");
+        self::assertCount(1, $rowsShareLock);
+        self::assertSame('blog.php', $rowsShareLock[0]['name']);
+
+        $bridge->insert('couch_fulltext', [
+            'page_id' => 101,
+            'title' => 'Realschule an der Burg',
+            'content' => 'Informationen zum Unterricht in Herne.',
+        ]);
+        $bridge->insert('couch_fulltext', [
+            'page_id' => 102,
+            'title' => 'Mensaplan',
+            'content' => 'Mittagessen an der Schule.',
+        ]);
+
+        $searchRows = $bridge->raw_select(
+            "SELECT page_id, ((MATCH(content) AGAINST ('+Schule' IN BOOLEAN MODE) * 1) + (MATCH(title) AGAINST ('+Schule' IN BOOLEAN MODE) * 1.25)) as score "
+            . "FROM couch_fulltext WHERE ((MATCH(content) AGAINST ('+Schule' IN BOOLEAN MODE) * 1) + (MATCH(title) AGAINST ('+Schule' IN BOOLEAN MODE) * 1.25)) ORDER BY score DESC",
+        );
+        self::assertCount(2, $searchRows);
+        self::assertEquals(101, $searchRows[0]['page_id']);
     }
 
     private function varExportString(string $value): string

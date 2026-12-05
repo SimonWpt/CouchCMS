@@ -782,6 +782,14 @@ final class LegacyDatabaseBridge
         // Translate MySQL ORDER BY FIELD(...) / RAND() -> RANDOM()
         $sql = (string) preg_replace('/\bRAND\s*\(\s*\)/i', 'RANDOM()', $sql);
 
+        // Strip MySQL row-locking clauses (SQLite serializes writes at the transaction level)
+        $sql = (string) preg_replace('/\s+(?:FOR\s+UPDATE|LOCK\s+IN\s+SHARE\s+MODE)\s*;?\s*$/i', '', $sql);
+
+        // Translate MySQL MATCH(cols) AGAINST ('...' [IN BOOLEAN/NATURAL LANGUAGE MODE]) into SQLite LIKE scoring
+        if (stripos($sql, 'AGAINST') !== false) {
+            $sql = $this->translateMatchAgainst($sql);
+        }
+
         // Translate MySQL UPDATE t1 alias1 INNER JOIN t2 alias2 ON (cond) SET alias1.col = expr WHERE ...
         if (preg_match('/^\s*UPDATE\s+([A-Za-z0-9_`]+)\s+([A-Za-z0-9_]+)\s+INNER\s+JOIN\s+([A-Za-z0-9_`]+)\s+([A-Za-z0-9_]+)\s+ON\s*\(([^)]+)\)\s+SET\s+(.+?)\s+WHERE\s+(.+)$/is', $sql, $m) === 1) {
             $t1 = $m[1];
@@ -798,5 +806,48 @@ final class LegacyDatabaseBridge
         }
 
         return $sql;
+    }
+
+    private function translateMatchAgainst(string $sql): string
+    {
+        return (string) preg_replace_callback(
+            '/\bMATCH\s*\(\s*([^)]+?)\s*\)\s*AGAINST\s*\(\s*\'((?:[^\']|\'\')*)\'(?:\s+IN\s+(?:BOOLEAN|NATURAL\s+LANGUAGE)\s+MODE(?:\s+WITH\s+QUERY\s+EXPANSION)?)?(?:\s+WITH\s+QUERY\s+EXPANSION)?\s*\)/i',
+            static function (array $m): string {
+                $rawCols = array_values(array_filter(array_map(trim(...), explode(',', $m[1]))));
+                if ($rawCols === []) {
+                    return '0.0';
+                }
+
+                $rawQuery = str_replace("''", "'", $m[2]);
+                $tokens = preg_split('/\s+/', trim($rawQuery));
+                if ($tokens === false) {
+                    return '0.0';
+                }
+
+                $termConds = [];
+                foreach ($tokens as $tok) {
+                    if ($tok === '' || str_starts_with($tok, '-')) {
+                        continue;
+                    }
+                    $term = trim($tok, '+~<>()*"');
+                    if ($term === '') {
+                        continue;
+                    }
+                    $escaped = str_replace(['\\', '%', '_', "'"], ['\\\\', '\\%', '\\_', "''"], mb_strtolower($term, 'UTF-8'));
+                    $colConds = [];
+                    foreach ($rawCols as $col) {
+                        $colConds[] = "LOWER(COALESCE({$col}, '')) LIKE '%{$escaped}%' ESCAPE '\\'";
+                    }
+                    $termConds[] = '(' . implode(' OR ', $colConds) . ')';
+                }
+
+                if ($termConds === []) {
+                    return '0.0';
+                }
+
+                return '(CASE WHEN (' . implode(' AND ', $termConds) . ') THEN 1.0 ELSE 0.0 END)';
+            },
+            $sql,
+        );
     }
 }

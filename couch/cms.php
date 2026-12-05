@@ -263,7 +263,7 @@
                 elseif( K_PRETTY_URLS && $_SERVER['REQUEST_METHOD']!='POST' && !$PAGE->parent_id /*&& $PAGE->tpl_is_clonable*/ && $CTX->script!='404.php' && !$ignore_canonical_url ){
                     $url = $FUNCS->get_url();
                     if( $url ){
-                        if( $_GET['_nr_'] ){ //page link being masqueraded. Normalize before comparision.
+                        if( !empty($_GET['_nr_']) ){ //page link being masqueraded. Normalize before comparision.
                             $masq_tpl_name = $FUNCS->get_pretty_template_link( $PAGE->tpl_name ); /*masquereded name*/
                             $unmasq_tpl_name = $FUNCS->get_pretty_template_link_ex( $PAGE->tpl_name, $dummy, 0 ); /*unmasquereded name*/
                             $canonical_url = K_SITE_URL . $unmasq_tpl_name . substr( $PAGE->link, strlen($masq_tpl_name) ); //replace masquered name with unmasqueraded
@@ -274,7 +274,7 @@
                         if( $url != $canonical_url ){
                             // Redirect to canonical url
                             // append querystring params, if any
-                            if( $_GET['_nr_'] ){ //page link being masqueraded
+                            if( !empty($_GET['_nr_']) ){ //page link being masqueraded
                                 $redirect_url = $FUNCS->get_qs_link( K_SITE_URL . $PAGE->link );
                             }
                             else{
@@ -295,6 +295,7 @@
 
             if( !(K_PAID_LICENSE || K_REMOVE_FOOTER_LINK) ){
                 if( strpos($content_type, 'html')!==false ){
+                    $_split_at = 0;
                     $_cnt = preg_match_all( "/<\/[^\S]*BODY[^\S]*>/is", $html, $matches, PREG_OFFSET_CAPTURE );
                     if( $_cnt ){
                         $_split_at = $matches[0][count($matches[0])-1][1];

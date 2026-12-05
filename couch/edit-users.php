@@ -159,7 +159,7 @@
                 $fields = 'u.id as id, u.name as name, u.title as title, u.email as email, u.system as is_system, lvl.title as level_str, lvl.k_level as level';
                 $tables = K_TBL_USERS .' as u, '. K_TBL_USER_LEVELS .' as lvl';
                 $where = 'u.access_level = lvl.k_level';
-                $orderby .= 'u.access_level DESC, u.name ASC';
+                $orderby = 'u.access_level DESC, u.name ASC';
 
                 $sql = 'SELECT ' . $fields . ' FROM ' . $tables . ' WHERE ' . $where . ' ORDER BY ' . $orderby;
 
@@ -237,8 +237,8 @@
         static function resolve_user( $route, $act ){
             global $FUNCS, $CTX, $OBJ;
 
-            $nonce = $route->resolved_values['nonce'];
-            $id = $route->resolved_values['id'];
+            $nonce = $route->resolved_values['nonce'] ?? '';
+            $id = $route->resolved_values['id'] ?? null;
 
             if( $act == 'create' ){
                 $FUNCS->validate_nonce( 'create_page', $nonce );

@@ -358,7 +358,7 @@
 
             $FUNCS->override_render( 'field_mosaic', array('template_path'=>K_ADDONS_DIR.'page-builder/theme/', 'template_ctx_setter'=>array('KPageBuilder', '_render_mosaic')) );
 
-            if( $FUNCS->current_route->module=='mosaic_ex' ){
+            if( is_object($FUNCS->current_route) && $FUNCS->current_route->module=='mosaic_ex' ){
                 $FUNCS->override_render( 'field_text',      array('renderable'=>array('KMosaicAdminEx', '_render_text')) );
                 $FUNCS->override_render( 'field_password',  array('renderable'=>array('KMosaicAdminEx', '_render_text')) );
                 $FUNCS->override_render( 'field_textarea',  array('renderable'=>array('KMosaicAdminEx', '_render_textarea')) );
@@ -371,6 +371,7 @@
         static function _render_mosaic( $f, $input_name, $input_id, $extra, $dynamic_insertion ){
             global $FUNCS, $CTX;
 
+            $css = '';
             if( $f->body_class=='_pb' ){
                 $css .= "#k_label_f_".$f->name.", #k_label_f_".$f->name."+br{ display:none; }";
                 if( $CTX->get('k_add_js') ){
@@ -767,7 +768,7 @@ EOS;
             if( file_exists(K_ADDONS_DIR.'page-builder/config.php') ){
                 require_once( K_ADDONS_DIR.'page-builder/config.php' );
             }
-            $tpls = array_unique( array_filter(array_map("trim", explode('|', $cfg['tpls']))) );
+            $tpls = array_unique( array_filter(array_map("trim", explode('|', (string)($cfg['tpls'] ?? '')))) );
             self::$tpls = $tpls;
         }
 

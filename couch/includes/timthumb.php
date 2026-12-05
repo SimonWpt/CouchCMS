@@ -316,7 +316,6 @@ function mime_type($file) {
             $finfo = @finfo_open(FILEINFO_MIME);
             if ($finfo != '') {
                 $mime_type = finfo_file($finfo, $file);
-                finfo_close($finfo);
             }
         }
     }

@@ -61,6 +61,7 @@
         var $ctx = array();
         var $script = '';
         var $folder_info = null;
+        var $ignore_context = 0;
         // 'listfolders' and 'dropdownfolders' internally use 'folders' hence need a context
         // 'do_shortcodes' stores self object in $CTX hence needs a scope.
         var $support_scope = array('__ROOT__', '__embed__', 'test', 'repeat', 'hide', 'each', 'pages', 'folder', 'folders', 'listfolders', 'dropdownfolders', 'parentfolders', 'breadcrumbs', 'archives', 'form', 'paypal_processor', 'search', 'comments', 'query', 'link', 'calendar', 'weeks', 'days', 'entries', 'templates', 'capture', 'do_shortcodes', 'nested_pages', 'parent_nested_pages', 'nested_crumbs', 'menu', 'admin_menuitems', 'admin_menu', 'admin_breadcrumbs', 'admin_actions', 'admin_list_fields', 'admin_form_fields', 'admin_js_files', 'admin_css_files', 'config_list_view', 'config_form_view', 'exif', 'paginator', 'list_options', 'send_mail', 'get_custom_field', 'get_field', 'while');
@@ -249,7 +250,8 @@
                 }
             }
 
-            return null;
+            $null = null;
+            return $null;
         }
 
         /*
@@ -287,7 +289,8 @@
                 }
             }
 
-            return null;
+            $null = null;
+            return $null;
         }
 
         // For internal use. Sets an object into the first scoped tag found fanning outwards
@@ -327,7 +330,8 @@
                                 return $this->ctx[$x]['_obj_'][$objname];
                             }
                             else{
-                                return null;
+                                $null = null;
+                                return $null;
                             }
                         }
                     }
@@ -343,7 +347,8 @@
                     }
                 }
             }
-            return null;
+            $null = null;
+            return $null;
         }
 
         // For internal use. Exact equivalent of get() but for objects of internal use.
@@ -373,7 +378,8 @@
                 }
             }
 
-            return null;
+            $null = null;
+            return $null;
         }
 
         function set_zebra( $varname, $value ){
@@ -391,7 +397,8 @@
                     return isset($this->ctx[$x]['_zebra_'][$varname]) ? $this->ctx[$x]['_zebra_'][$varname] : null;
                 }
             }
-            return null;
+            $null = null;
+            return $null;
         }
     }
 
@@ -407,6 +414,8 @@
         var $__func_get_tree__ = null;
         var $__visitor__ = null;
         var $__optimize = null;
+        var $_subtpl_data = null;
+        var $extra = null;
 
         function __construct( $type, $name='', $attr='', $text='' ){
             $this->type = $type;

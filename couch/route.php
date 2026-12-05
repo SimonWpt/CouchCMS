@@ -251,7 +251,7 @@ class Route
     function isRegexMatch($path)
     {
         $regex = "#^{$this->regex}$#";
-        $match = preg_match($regex, $path, $this->matches);
+        $match = preg_match($regex, (string)$path, $this->matches);
         if (! $match) {
             $this->debug[] = 'Not a regex match.';
         }

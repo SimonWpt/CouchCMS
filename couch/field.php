@@ -104,6 +104,7 @@
         var $deleted = 0;
         var $_html = '';
         var $schema_info = null;
+        var $schema = '';
         var $col_width = '';
         var $input_width = '';
         var $page_id = null;
@@ -255,7 +256,7 @@
             // v1.4 - added sanity check for checkbox, radio and dropdown types
             // to allow only submitted values that are a subset of the available options
             if( $this->k_type=='dropdown' || $this->k_type=='radio' || $this->k_type=='checkbox' ){
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
                 if( $post_val!='' ){
                     $separator = ( $this->k_separator ) ? $this->k_separator : '|';
                     $val_separator = ( $this->val_separator ) ? $this->val_separator : '=';
@@ -356,7 +357,7 @@
             else{
                 $this->data = ($this->k_type=='textarea' && $this->no_xss_check) ? $post_val : $FUNCS->cleanXSS( $post_val );
             }
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         // Meant to be overridden by custom fields to store raw data picked from database into the field object.
@@ -379,18 +380,20 @@
 
             if( $this->k_type=='message' ){ return $this->default_data; }
 
-            if( !$this->data ){
+            $raw_data = $this->data ?? '';
+            if( !$raw_data ){
                 // make sure it is not numeric 0
-                $data = ( is_numeric($this->data) ) ? (string)$this->data : $this->default_data;
+                $data = ( is_numeric($raw_data) ) ? (string)$raw_data : ($this->default_data ?? '');
             }
             else{
-                $data = $this->data;
+                $data = $raw_data;
             }
 
             if( $this->search_type!='text' ){
-                $pos = strpos( $data, ".00");
+                $dataStr = (string)$data;
+                $pos = strpos( $dataStr, ".00");
                 if( $pos!==false ){
-                    $data = substr( $data, 0, $pos );
+                    $data = substr( $dataStr, 0, $pos );
                 }
             }
             else{
@@ -422,9 +425,10 @@
             global $FUNCS;
 
             if( $this->deleted || $this->k_inactive ) return true; // skip deleted fields
-            if( $this->page->tpl_nested_pages && !$this->system && $this->page->_fields['k_is_pointer']->get_data() ) return true; // skip custom fields if this nested page is a pointer_page
+            if( !empty($this->page->tpl_nested_pages) && !$this->system && $this->page->_fields['k_is_pointer']->get_data() ) return true; // skip custom fields if this nested page is a pointer_page
 
             $this->err_msg = '';
+            $check_failed = false;
             $separator = ( $this->k_separator ) ? $this->k_separator : '|';
             $val_separator = ( $this->val_separator ) ? $this->val_separator : '=';
 
@@ -437,13 +441,13 @@
                 foreach( $arr_msgs as $msg ){
                     $arr_msgs_parts = explode( $val_separator, $msg );
                     $arr_msgs_parts = array_map( "trim", $arr_msgs_parts );
-                    $msgs[$arr_msgs_parts[0]] = $arr_msgs_parts[1];
+                    $msgs[$arr_msgs_parts[0]] = $arr_msgs_parts[1] ?? '';
                 }
             }
 
             // check if a required field
             if( $FUNCS->is_core_type($this->k_type) ){
-                $data = trim( $this->get_data() );
+                $data = trim( (string)$this->get_data() );
                 if( $this->required ){
                     switch( $this->k_type ){
                         case 'text':
@@ -501,14 +505,14 @@
             if( $this->validator || ($this->search_type!='text') ){
                 $int_validators = array( 'integer', 'natural', 'non_zero_natural' );
                 $decimal_validators = array( 'numeric', 'non_negative_numeric', 'non_zero_numeric' );
-                if( $this->search_type!='text' ) $validation_required = 1;
+                $validation_required = ( $this->search_type!='text' ) ? 1 : 0;
 
                 $arr_validators = array();
                 if( $this->validator ){
                     $arr_validator_elems = array_map( "trim", explode( $separator, $this->validator ) );
                     foreach( $arr_validator_elems as $validator_elem ){
                         $args = array_map( "trim", explode( $val_separator, $validator_elem ) );
-                        $arr_validators[$args[0]] = $args[1];
+                        $arr_validators[$args[0]] = $args[1] ?? '';
 
                         // lookout if user has already defined a proper validator for 'integer' and 'decimal' search types.
                         if( $this->search_type=='integer' ){
@@ -910,6 +914,13 @@
     }// end class KField
 
     class KFieldUser extends KField{
+        var $html_before = '';
+        var $html_after = '';
+        var $allowed_html_tags = '';
+        var $captcha_num = 0;
+        var $captcha_format = '';
+        var $captcha_reload_text = '';
+
         function __construct( $fields, &$siblings ){
             foreach( $fields as $k=>$v ){
                $this->$k = $v;
@@ -947,12 +958,13 @@
             else{
                 $this->data = ($this->k_type=='textarea' && $this->no_xss_check) ? $post_val : $FUNCS->cleanXSS( $post_val, 0, $this->allowed_html_tags );
             }
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         function _render( $input_name, $input_id, $extra='', $dynamic_insertion=0 ){
             global $FUNCS, $CTX;
 
+            $html = '';
             $value = $this->get_data();
             if( $this->k_type=='text' || $this->k_type=='password' || $this->k_type=='submit' || $this->k_type=='hidden' ){
                 $html = '<input type="'.$this->k_type.'" name="'.$input_name.'"  id="'.$input_id.'" value="'.$FUNCS->escape_HTML( $value, ENT_QUOTES, K_CHARSET ).'" '.$extra.'/>';
@@ -1042,6 +1054,7 @@
     // Custom fields used for rendering system fields in admin-panel
     class KPageFolderIDField extends KField{
         function pre_render( &$def ){
+            $visibile = 0;
             if( !$this->page->is_master && count($this->page->folders->children) && !$this->page->tpl_nested_pages /*&& !$this->page->parent_id*/ ){
                 $visibile = 1;
             }
@@ -1099,7 +1112,7 @@
                 $post_val = ( $_POST['f_publish_status'] ) ? $FUNCS->sanitize_posted_date() : '0000-00-00 00:00:00';
             }
             else{
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
                 if( $post_val == '' ){ // shortcut for unpublishing page
                     $post_val = '0000-00-00 00:00:00';
                 }
@@ -1162,7 +1175,7 @@
                 </div>
             <?php
             }
-            $html .= ob_get_contents();
+            $html = ob_get_contents();
             ob_end_clean();
             return $html;
         }
@@ -1176,7 +1189,7 @@
                 $post_val = $FUNCS->sanitize_posted_date();
             }
             else{
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
             }
             parent::store_posted_changes( $post_val );
         }
@@ -1207,7 +1220,7 @@
         function store_posted_changes( $post_val ){
             if( $this->deleted || $this->k_inactive ) return; // no need to store
 
-            $post_val = trim( $post_val );
+            $post_val = trim( (string)$post_val );
             if( $post_val !== '1' ){ $post_val = '0'; }
 
             if( $this->inverse ){ $post_val = ($post_val==='1') ? '0' : '1'; }
@@ -1252,7 +1265,7 @@
                 $post_val = ( isset($_POST['f_k_levels_list']) ) ? $_POST['f_k_levels_list'] : '0';
             }
             else{
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
             }
             parent::store_posted_changes( intval($post_val) );
         }
@@ -1321,14 +1334,14 @@
 
             // strip off domain info from posted value, if it is an internal link
             $domain_prefix = K_SITE_URL;
-            $post_val = trim( $post_val );
+            $post_val = trim( (string)$post_val );
             if( strpos($post_val, $domain_prefix)===0 ){
                 $post_val = substr( $post_val, strlen($domain_prefix) );
                 $post_val = ( $post_val ) ? ':' . $post_val : ':'; // add marker
             }
 
             $this->data = $FUNCS->cleanXSS( $post_val );
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         function get_data_to_save(){
@@ -1340,7 +1353,7 @@
             $data = $this->data;
 
             // add domain info to internal links
-            if( $data[0]==':' ){ // if marker
+            if( isset($data[0]) && $data[0]==':' ){ // if marker
                 $data = substr( $data, 1 );
                 $data = K_SITE_URL . $data;
             }
@@ -1366,6 +1379,7 @@
     // get_data_to_save() returns back the $f->data to be saved into the database. It can modify the data to be stored if format differes.
     //
     // So now, $f->data at all times contains the same data as is stored in the database.
+    #[\AllowDynamicProperties]
     class KUserDefinedField extends KField{
 
         function __construct( $row, &$page, &$siblings ){
@@ -1373,7 +1387,7 @@
 
             // udf params
             $arr_params = array();
-            $custom_params = $row['custom_params'];
+            $custom_params = $row['custom_params'] ?? '';
             if( is_string($custom_params) && strlen($custom_params) ){
                 $arr_params = $FUNCS->unserialize($custom_params);
             }
@@ -1431,7 +1445,7 @@
 
             if( is_null($this->orig_data) ) $this->orig_data = $this->data;
             $this->data = $FUNCS->cleanXSS( $post_val );
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         // Output to front-end.
@@ -1452,9 +1466,10 @@
             }
 
             if( $this->search_type!='text' ){
-                $pos = strpos( $data, ".00");
+                $dataStr = (string)$data;
+                $pos = strpos( $dataStr, ".00");
                 if( $pos!==false ){
-                    $data = substr( $data, 0, $pos );
+                    $data = substr( $dataStr, 0, $pos );
                 }
             }
 
@@ -1560,7 +1575,7 @@
 
             if( is_null($this->orig_data) ) $this->orig_data = $this->data;
             $this->data = $FUNCS->cleanXSS( $post_val );
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         // Render input field

@@ -194,6 +194,7 @@
             $types = trim( $tiles );
             $render_content = ( $render_content==1 ) ? 1 : 0;
 
+            $html = '';
             if( $var ){
                 // get the data array from CTX
                 $obj = &$CTX->get_object( $var );

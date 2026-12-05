@@ -201,7 +201,7 @@
     }
 
     // Refuse to run on IIS
-    $web_server = strtolower( $_SERVER['SERVER_SOFTWARE'] );
+    $web_server = strtolower( (string)($_SERVER['SERVER_SOFTWARE'] ?? '') );
     if( (strpos($web_server, 'microsoft')!==false) && (strpos($web_server, 'iis')!==false) ){
         die( 'Microsoft-IIS Web Server not supported by CMS' );
     }

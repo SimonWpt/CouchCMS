@@ -28,7 +28,7 @@
             $comment_masterpage = KExtendedComments::_get_comment_masterpage( $comment->tpl_name );
             if( !strlen($comment_masterpage) ){
                 $comment->_assoc_page = '';
-                return;
+                return $comment->_assoc_page;
             }
 
             // 'comment_masterpage' parameter is set. Pass it through some sanity checks

@@ -320,7 +320,7 @@
             if( $this->cleanXSS ){
 
                 // remove all non-printable characters except CR(0D) and LF(0A) and TAB(09).
-                $this->str = preg_replace( '/([\x00-\x08][\x0b-\x0c][\x0e-\x20])/', '', $this->str );
+                $this->str = preg_replace( '/([\x00-\x08][\x0b-\x0c][\x0e-\x20])/', '', (string)$this->str );
 
                 // remove HTML comments
                 $str = $this->str;

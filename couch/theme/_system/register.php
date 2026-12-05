@@ -315,7 +315,7 @@
             foreach( $rs as $tpl ){
                 if( $tpl['hidden'] > 1 ) continue;
 
-                $icon = trim( $tpl['icon'] );
+                $icon = trim( (string)($tpl['icon'] ?? '') );
                 $class = '';
                 $show = 1;
 
@@ -336,7 +336,7 @@
                     $route = array( 'masterpage'=>$tpl['name'], 'name'=>'edit_view', 'params'=>array('nonce'=>$FUNCS->create_nonce('edit_page_'.$tpl['id']), 'id'=>'') );
                 }
 
-                $parent = strlen( $parent = trim($tpl['parent']) ) ? $parent : '_templates_';
+                $parent = strlen( $parent = trim((string)($tpl['parent'] ?? '')) ) ? $parent : '_templates_';
 
                 $FUNCS->register_admin_menuitem(
                     array(
@@ -394,7 +394,7 @@
             )
         );
         // 'drafts' module
-        if( $FUNCS->current_route->module=='drafts' || ($DB->select( K_TBL_PAGES, array('id'), 'parent_id>0 LIMIT 1' )) ){
+        if( (is_object($FUNCS->current_route) && $FUNCS->current_route->module=='drafts') || ($DB->select( K_TBL_PAGES, array('id'), 'parent_id>0 LIMIT 1' )) ){
             $FUNCS->register_admin_menuitem(
                 array(
                     'name'=>'drafts',
@@ -478,6 +478,8 @@
         global $FUNCS, $CTX, $DB, $AUTH;
 
         $route = $FUNCS->current_route;
+        $view_link = '';
+        $update_link = '';
 
         if( $route->module=='drafts' ){
             $page_id  = $CTX->get('id');
@@ -841,6 +843,8 @@
         global $CTX, $FUNCS, $PAGE, $DB;
 
         $route = $FUNCS->current_route;
+        $view_link = '';
+        $update_link = '';
 
         if( $route->name=='list_view' ){
             // check if valid 'pid' querystring parameter present (to show drafts only of a particular parent)
@@ -978,6 +982,7 @@
         global $CTX;
 
         static $done=0;
+        $html = '';
         if( !$done ){
             $CTX->set( 'k_add_js_for_deleted_field', '1' );
             $done=1;
@@ -1378,6 +1383,7 @@
         }
 
         static $done=0;
+        $html = '';
         if( !$done ){
             $done=1;
 
@@ -1466,10 +1472,11 @@
         global $FUNCS, $CTX;
 
         static $done=0;
+        $html = '';
         $can_delete = $CTX->get( 'k_can_delete' );
         $page_id = $CTX->get( 'k_page_id' );
-        $page_title = $FUNCS->json_encode( str_replace("&quot;", '"', $CTX->get('k_page_title')) );
-        $delete_prompt = str_replace( "'", "\'", $CTX->get('k_delete_prompt') );
+        $page_title = $FUNCS->json_encode( str_replace("&quot;", '"', (string)$CTX->get('k_page_title')) );
+        $delete_prompt = str_replace( "'", "\'", (string)$CTX->get('k_delete_prompt') );
 
         if( $can_delete ){
             $html ='<a class="icon tt delete-list" href="#"  onclick=\'k_delete_single( "'.$page_id.'", '.$page_title.' ); return false;\' title="'.$FUNCS->t('delete').'">'.$FUNCS->get_icon('trash').'</a>';
@@ -1513,6 +1520,7 @@
         global $FUNCS, $CTX;
 
         static $done=0;
+        $html = '';
         $comment_id = $CTX->get( 'k_page_id' );
         $approved = $CTX->get( 'k_comment_approved' );
         $can_approve = $CTX->get( 'k_can_approve' );
@@ -1550,6 +1558,7 @@
     function _render_row_action_view(){
         global $FUNCS, $CTX;
 
+        $html = '';
         $can_view = $CTX->get( 'k_can_view' );
 
         if( $can_view ){
@@ -1586,6 +1595,8 @@
             global $FUNCS, $PAGE;
 
             $route = $FUNCS->current_route;
+        $view_link = '';
+        $update_link = '';
             if( $route->module=='pages' && $route->name=='edit_view' ){
                 if( $PAGE->tpl_nested_pages && $PAGE->_fields['k_is_pointer']->get_data() ) return;
 

@@ -202,6 +202,7 @@
                     elseif( $order=='random' ){ shuffle($data); }
 
                     // loop through the rows..
+                    $html = '';
                     $total_rows = count($data) - $offset;
                     if( $limit < $total_rows ) $total_rows = $limit;
 
@@ -585,7 +586,7 @@
                     // hydrate cell with data from database
                     $c = &$this->cells[$y];
                     $c->orig_data = null;
-                    $c->store_data_from_saved( $this->orig_data[$row][$c->name] );
+                    $c->store_data_from_saved( $this->orig_data[$row][$c->name] ?? '' );
                     $c->err_msg = '';
                     $c->k_inactive = 0;
 

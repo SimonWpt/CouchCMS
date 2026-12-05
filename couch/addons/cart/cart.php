@@ -169,7 +169,7 @@
         // get cart data from session (sort of an extended constructor)
         function deserialize(){
             if(!session_id()) @session_start();
-            $data = $_SESSION['kcart'];
+            $data = $_SESSION['kcart'] ?? null;
 
             if( is_array($data) && count($data) ){
                 // fill variables
@@ -276,11 +276,11 @@
 
                             $fname = $pg->fields[$x]->name;
                             if( in_array($fname, $arr_pp_fields) ){
-                               $$fname = trim( $pg->fields[$x]->get_data() );
+                               $$fname = trim( (string)$pg->fields[$x]->get_data() );
                             }
                             else{ // is it a custom field? Check if prefixed with a 'pp_'
                                 if( substr($fname, 0, 3)=='pp_' ){
-                                    $arr_custom_fields[substr($fname, 3)] = trim( $pg->fields[$x]->get_data() ); // strip off the 'pp_' prefix
+                                    $arr_custom_fields[substr($fname, 3)] = trim( (string)$pg->fields[$x]->get_data() ); // strip off the 'pp_' prefix
                                 }
                             }
                         }
@@ -293,7 +293,7 @@
                         }
 
                         // valid quantity
-                        $quantity = trim( $_POST['qty'] );
+                        $quantity = isset($_POST['qty']) ? trim( (string)$_POST['qty'] ) : '1';
                         if( $this->get_config('allow_decimal_qty') ){
                             if( !is_numeric($quantity) || !preg_match("/^[0-9.]+$/i", $quantity) || !($quantity>0) ){
                                 $all_ok = 0;
@@ -389,7 +389,7 @@
                                        'line_total' => 0,
                                        'skip_line_total' => 0, /* meant to be set by custom routine that calculates line_total itself */
                                        'options' => $arr_display_attrs,
-                                       'requires_shipping' => ( $pp_requires_shipping ) ? 1 : 0,
+                                       'requires_shipping' => ( !empty($pp_requires_shipping) ) ? 1 : 0,
                                     );
 
                                     // HOOK: cart_alter_custom_fields
@@ -992,6 +992,7 @@
            global $CTX, $FUNCS, $CART;
            $arr_canonical_attrs = array( 'line_id', 'id', 'name', 'title', 'link', 'price', 'quantity', 'line_total', 'options', 'requires_shipping' );
 
+           $html = '';
            $items = $CART->items;
            if( is_array($items) ){
                 foreach( $items as $item ){

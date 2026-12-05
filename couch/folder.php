@@ -186,7 +186,8 @@
 
         function &get_parents_by_id( $folder_id ){
             if( $this->name!='_root_' && $this->id == $folder_id ){
-                return array( &$this );
+                $arr = array( &$this );
+                return $arr;
             }
 
             $count = count($this->children);
@@ -199,11 +200,14 @@
                     return $arr;
                 }
             }
+            $null = null;
+            return $null;
         }
 
         function &get_children(){
             if( !count($this->children) ){
-                return array( &$this );
+                $arr = array( &$this );
+                return $arr;
             }
             $arr = array();
             if( $this->name!='_root_' ){
@@ -820,6 +824,8 @@
             $f_title = $folder->title;
             $f_selected = ($node==$f_id) ? ' SELECTED=1 ' : '';
 
+            $pad = '';
+            $len_pad = 0;
             for( $x=0; $x<$level; $x++ ){
                 $pad .= '- &nbsp;&nbsp;&nbsp;';
                 $len_pad += 3;
@@ -866,6 +872,7 @@
         var $template_name;
         var $template_access_level;
         var $link = null;
+        var $weightx = '';
 
         // transient values that will be calculated at each call to tags 'nested_pages' and 'menu'
         var $is_current = 0;
@@ -883,7 +890,7 @@
 
                 // add domain info to internal links
                 $data = $this->pointer_link;
-                if( $data[0]==':' ){ // if marker, it is an internal link
+                if( isset($data[0]) && $data[0]==':' ){ // if marker, it is an internal link
                     $this->is_internal_link = 1;
 
                     $data = substr( $data, 1 );
@@ -1366,6 +1373,8 @@
             $p_title = $page->title;
             $p_selected = ($node==$p_id) ? ' SELECTED=1 ' : '';
 
+            $pad = '';
+            $len_pad = 0;
             for( $x=0; $x<$level; $x++ ){
                 $pad .= '- &nbsp;&nbsp;&nbsp;';
                 $len_pad += 3;
