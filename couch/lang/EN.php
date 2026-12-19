@@ -110,6 +110,11 @@
     $t['disabled'] = 'Disabled';
     $t['new_password'] = 'New Password';
     $t['new_password_msg'] = 'If you would like to change the password type a new one. Otherwise leave this blank.';
+    $t['new_password_create_msg'] = 'Leave blank to email the user a secure password-setup link.';
+    $t['invite_email_subject'] = 'Your account has been created';
+    $t['invite_email_msg_0'] = 'An account has been created for you on the following site';
+    $t['invite_email_msg_1'] = 'Please set your password using the following single-use link:';
+    $t['invite_email_failed'] = 'The password-setup email could not be sent. Please enter a password for this user instead.';
     $t['repeat_password'] = 'Repeat Password';
     $t['repeat_password_msg'] = 'Type your new password again.';
     $t['user_name_exists'] = 'Username already exists';

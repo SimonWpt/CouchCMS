@@ -54,6 +54,8 @@
         var $pos_ex = 0; // position in siblings on the same level
         var $first_pos = 0; // first and last immediate children
         var $last_pos = 0;
+        var $crumbs = null;
+        var $exclude_if_not_in_menu = null;
 
         function __construct(){
 
@@ -132,6 +134,8 @@
                 $f = &$this->children[$x]->find( $foldername );
                 if( $f ) return $f;
             }
+            $null = null;
+            return $null;
         }
 
         function &find_by_id( $folder_id ){
@@ -144,6 +148,8 @@
                 $f = &$this->children[$x]->find_by_id( $folder_id );
                 if( $f ) return $f;
             }
+            $null = null;
+            return $null;
         }
 
         function find_and_remove( $foldername ){
@@ -163,7 +169,8 @@
         // callable from root of folder tree
         function &get_parents( $foldername ){
             if( $this->name!='_root_' && strtolower($foldername) == $this->name ){
-                return array( &$this );
+                $arr = array( &$this );
+                return $arr;
             }
 
             $count = count($this->children);
@@ -180,7 +187,8 @@
 
         function &get_parents_by_id( $folder_id ){
             if( $this->name!='_root_' && $this->id == $folder_id ){
-                return array( &$this );
+                $arr = array( &$this );
+                return $arr;
             }
 
             $count = count($this->children);
@@ -193,11 +201,14 @@
                     return $arr;
                 }
             }
+            $null = null;
+            return $null;
         }
 
         function &get_children(){
             if( !count($this->children) ){
-                return array( &$this );
+                $arr = array( &$this );
+                return $arr;
             }
             $arr = array();
             if( $this->name!='_root_' ){
@@ -628,7 +639,11 @@
         }
 
         function save(){
-            global $FUNCS, $DB, $PAGE;
+            global $FUNCS, $DB, $PAGE, $AUTH;
+
+            if( isset($AUTH->user->access_level) && (int)$PAGE->tpl_access_level > (int)$AUTH->user->access_level ){
+                die( "Cheating?!" );
+            }
 
             $DB->begin();
 
@@ -736,7 +751,11 @@
         }// end save
 
         function delete(){
-            global $FUNCS, $DB, $PAGE;
+            global $FUNCS, $DB, $PAGE, $AUTH;
+
+            if( isset($AUTH->user->access_level) && (int)$PAGE->tpl_access_level > (int)$AUTH->user->access_level ){
+                die( "Cheating?!" );
+            }
 
             if( !is_null($this->id) ){
                 $parent_id = $this->pid;
@@ -806,6 +825,8 @@
             $f_title = $folder->title;
             $f_selected = ($node==$f_id) ? ' SELECTED=1 ' : '';
 
+            $pad = '';
+            $len_pad = 0;
             for( $x=0; $x<$level; $x++ ){
                 $pad .= '- &nbsp;&nbsp;&nbsp;';
                 $len_pad += 3;
@@ -852,6 +873,7 @@
         var $template_name;
         var $template_access_level;
         var $link = null;
+        var $weightx = '';
 
         // transient values that will be calculated at each call to tags 'nested_pages' and 'menu'
         var $is_current = 0;
@@ -869,7 +891,7 @@
 
                 // add domain info to internal links
                 $data = $this->pointer_link;
-                if( $data[0]==':' ){ // if marker, it is an internal link
+                if( isset($data[0]) && $data[0]==':' ){ // if marker, it is an internal link
                     $this->is_internal_link = 1;
 
                     $data = substr( $data, 1 );
@@ -1352,6 +1374,8 @@
             $p_title = $page->title;
             $p_selected = ($node==$p_id) ? ' SELECTED=1 ' : '';
 
+            $pad = '';
+            $len_pad = 0;
             for( $x=0; $x<$level; $x++ ){
                 $pad .= '- &nbsp;&nbsp;&nbsp;';
                 $len_pad += 3;
@@ -1393,6 +1417,13 @@
         var $html;
         var $render;
         var $args;
+        var $obj = null;
+        var $route = null;
+        var $is_compound = null;
+        var $hide = null;
+        var $required = null;
+        var $content = null;
+        var $listener = null;
 
         function __construct( $row, &$root ){
             global $FUNCS;
@@ -1404,16 +1435,16 @@
             $this->weight = $this->int_to_key( $this->weight ).$this->int_to_key( $this->id );
             $this->root = &$root;
 
-            if( !strlen($this->href) ) $this->href = '#';
+            if( !strlen((string)$this->href) ) $this->href = '#';
 
             // is route attached?
             if( is_array($this->route) && count($this->route) ){
-                $this->route['masterpage'] = trim( $this->route['masterpage'] );
-                $this->route['name'] = trim( $this->route['name'] );
-                if( !is_array($this->route['params']) )$this->route['params'] = array();
+                $this->route['masterpage'] = trim( (string)($this->route['masterpage'] ?? '') );
+                $this->route['name'] = trim( (string)($this->route['name'] ?? '') );
+                if( !is_array($this->route['params'] ?? null) ) $this->route['params'] = array();
 
                 if( strlen($this->route['masterpage']) && strlen($this->route['name']) ){
-                    $this->href = $FUNCS->generate_route( $this->route['masterpage'], $this->route['name'], $this->route['params'], $this->route['qs'] );
+                    $this->href = $FUNCS->generate_route( $this->route['masterpage'], $this->route['name'], $this->route['params'], (string)($this->route['qs'] ?? '') );
                     $this->is_internal_link = 1;
                 }
             }
@@ -1537,11 +1568,11 @@
                 $arr_vars['k_'.$label.'_type'] = $f->k_type;
                 $arr_vars['k_'.$label.'_is_system'] = $f->system;
                 $arr_vars['k_'.$label.'_is_udf'] = $f->udf;
-                $arr_vars['k_'.$label.'_is_required'] = $f->required;
-                $arr_vars['k_'.$label.'_is_deleted'] = $f->deleted;
-                $arr_vars['k_'.$label.'_is_collapsed'] = $f->collapsed;
+                $arr_vars['k_'.$label.'_is_required'] = $f->required ?? 0;
+                $arr_vars['k_'.$label.'_is_deleted'] = $f->deleted ?? 0;
+                $arr_vars['k_'.$label.'_is_collapsed'] = $f->collapsed ?? 0;
                 $arr_vars['k_'.$label.'_data'] = $f->get_data( 1 );
-                $arr_vars['k_'.$label.'_definition'] = $FUNCS->escape_HTML( $f->_html );
+                $arr_vars['k_'.$label.'_definition'] = $FUNCS->escape_HTML( $f->_html ?? '' );
                 $arr_vars['k_'.$label.'_err_msg'] = $f->err_msg;
                 if($f->system){
                     $arr_vars['k_'.$label.'_wrapper_id'] = $f->name;

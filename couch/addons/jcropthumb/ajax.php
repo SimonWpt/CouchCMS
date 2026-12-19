@@ -69,7 +69,9 @@
                 $thumb_name = $path_parts['filename'] . '-' . round($thumb_w) . 'x' . round($thumb_h) . '.' . $path_parts['extension'];
             }
             $thumbnail = $path_parts['dirname'] . '/' . $thumb_name;
-            $thumbnail_url = $Config['k_append_url'] . $Config['UserFilesPath'] . 'image/' . pathinfo( $img,  PATHINFO_DIRNAME ) . '/' . $thumb_name ;
+            $img_dir = pathinfo( $img, PATHINFO_DIRNAME );
+            $img_dir = ( $img_dir && $img_dir !== '.' ) ? $img_dir . '/' : '';
+            $thumbnail_url = $Config['k_append_url'] . $Config['UserFilesPath'] . 'image/' . $img_dir . $thumb_name ;
 
             // create a new true color image
             $canvas = imagecreatetruecolor( $thumb_w, $thumb_h );
@@ -87,8 +89,8 @@
             // save to disk
             save_image( $mime_type, $canvas, $thumbnail, $t_quality );
 
-            // remove image from memory
-            imagedestroy( $canvas );
+            // release GdImage reference
+            unset( $canvas );
 
             // Job done. Exit.
             die( 'OK:'.$thumbnail_url );

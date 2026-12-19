@@ -1,0 +1,59 @@
+# Uploaded files are served as plain static files - nothing in this folder is ever executed.
+# (uploads/attachments/ and uploads/file/secure/ are not served at all: see the .htaccess in each.)
+
+Options -Indexes -ExecCGI
+
+# 1. No handlers ---------------------------------------------------------------------------------
+# Whatever the server maps to PHP or CGI (by AddHandler, AddType or SetHandler; also for names with
+# several extensions like "x.php.jpg"), in here every file goes to the handler for static files.
+SetHandler default-handler
+<Files *>
+    # once more, for servers whose own <Files>/<FilesMatch> rules would otherwise have the last word
+    SetHandler default-handler
+</Files>
+<IfModule mod_mime.c>
+    RemoveHandler .php .php3 .php4 .php5 .php7 .php8 .phtml .pht .phps .phar .cgi .pl .py .sh .shtml
+    RemoveType .php .php3 .php4 .php5 .php7 .php8 .phtml .pht .phps .phar
+</IfModule>
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+# (A server that hands PHP requests to FPM by "ProxyPassMatch" bypasses .htaccess files altogether:
+# such a rule has to exclude this folder in the server configuration itself.)
+
+# 2. No scripts ----------------------------------------------------------------------------------
+# Script-like files are not handed out either, should one ever end up here.
+<FilesMatch "(?i)\.(php[^./]*|phtml|pht|phar|cgi|pl|py|sh|shtml|swf)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# 3. No active content ---------------------------------------------------------------------------
+# SVG (and HTML/XML) files can carry script that would run with the rights of the logged-in visitor
+# when such a file is opened directly. They are served, but sandboxed: used as an image (<img>, CSS)
+# an SVG shows as always, opened on its own it is displayed without being able to run anything.
+<IfModule mod_headers.c>
+    Header onsuccess unset X-Content-Type-Options
+    Header always set X-Content-Type-Options "nosniff"
+
+    <FilesMatch "(?i)\.(svgz?|html?|xhtml|xht|xml|xslt?)$">
+        Header always set Content-Security-Policy "sandbox"
+    </FilesMatch>
+</IfModule>
+<IfModule !mod_headers.c>
+    # cannot be sandboxed without mod_headers - SVG is not served then
+    <FilesMatch "(?i)\.svgz?$">
+        <IfModule mod_authz_core.c>
+            Require all denied
+        </IfModule>
+        <IfModule !mod_authz_core.c>
+            Order allow,deny
+            Deny from all
+        </IfModule>
+    </FilesMatch>
+</IfModule>

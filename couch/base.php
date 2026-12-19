@@ -413,7 +413,7 @@
                         'obj'=>&$f,
                     );
                     $f->pre_render( $def ); // allow field to change settings for itself
-                    $def['group'] = ( $f->system ) ? '_system_fields_' : ( (trim($def['group'])=='') ? '_custom_fields_' : $def['group'] );
+                    $def['group'] = ( $f->system ) ? '_system_fields_' : ( (trim((string)$def['group'])=='') ? '_custom_fields_' : $def['group'] );
 
                     $arr_fields[$f->name] = $def;
 

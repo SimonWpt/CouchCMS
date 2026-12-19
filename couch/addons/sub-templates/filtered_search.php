@@ -186,7 +186,12 @@
                 $where .= " AND p.page_folder_id='-1'";
             }
         }
+        global $AUTH;
+        $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
         $where .= " AND NOT p.publish_date = '0000-00-00 00:00:00' AND p.parent_id=0";
+        if( !defined('K_ADMIN') ){
+            $where .= " AND p.access_level <= " . $user_level;
+        }
 
         $selector = KSubTemplates::subtpl_selector;
         $aux_tpl_name = KSubTemplates::_get_aux_tpl_name( $masterpage );
@@ -401,12 +406,9 @@
                 $sql .= "GROUP BY t.value\r\n";
                 $sql .= "ORDER BY t.value asc\r\n";
 
-                $rs = @mysql_query( $sql, $DB->conn );
-                if( $rs ){
-                    while( $rec = mysql_fetch_row($rs) ) {
-                        $opt_values[] = floatval( $rec[0] );
-                    }
-                    mysql_free_result( $rs );
+                $rows = $DB->raw_select_rows( $sql );
+                foreach( $rows as $rec ){
+                    $opt_values[] = floatval( $rec[0] );
                 }
                 $count = count( $opt_values );
 

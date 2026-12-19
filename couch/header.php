@@ -35,11 +35,9 @@
     CCCL.
     */
 
-    if( defined('E_STRICT') ){
-        error_reporting(E_ALL & ~(E_NOTICE | E_STRICT | E_WARNING | E_DEPRECATED)); // Report all errors except notices and strict standard warnings
-    }
-    else{
-        error_reporting(E_ALL & ~E_NOTICE); // Report all errors except notices
+    error_reporting(E_ALL);
+    if( !defined('K_DEBUG') || !K_DEBUG ){
+        @ini_set( 'display_errors', '0' );
     }
     // Since PHP 5.1.0 every call to a date/time function generates a E_NOTICE if the timezone isn't valid,
     if( !ini_get('date.timezone') || !date_default_timezone_set(ini_get('date.timezone')) ){
@@ -49,8 +47,36 @@
 
     if( !defined('K_COUCH_DIR') ) die(); // cannot be loaded directly
 
+    $k_autoload = dirname(K_COUCH_DIR) . '/vendor/autoload.php';
+    if( file_exists($k_autoload) ){
+        require_once $k_autoload;
+    }
+
+    // Last line of defence: an uncaught exception (e.g. a database error) must never end in a blank
+    // page or leak details to visitors. Log it and answer with a generic 500.
+    if( PHP_SAPI !== 'cli' ){
+        set_exception_handler( static function( \Throwable $e ): void {
+            error_log( 'CouchCMS: uncaught ' . get_class($e) . ': ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine() );
+            while( ob_get_level() > 0 ){ ob_end_clean(); }
+            if( !headers_sent() ){
+                http_response_code( 500 );
+                header( 'Content-Type: text/html; charset=utf-8' );
+            }
+            echo '<h1>Internal error</h1><p>The request could not be completed.</p>';
+            if( defined('K_DEBUG') && K_DEBUG ){
+                echo '<pre>' . htmlspecialchars( (string)$e, ENT_QUOTES, 'UTF-8' ) . '</pre>';
+            }
+        } );
+    }
+
+    \CouchCMS\Security\SecurityHeaders::emitBase();
+    if( defined('K_ADMIN') ){
+        \CouchCMS\Security\SecurityHeaders::emitAdminNoCache();
+    }
+
     define( 'K_COUCH_VERSION', '2.4' ); // Changes with every release
     define( 'K_COUCH_BUILD', '20231006' ); // YYYYMMDD - do -
+    define( 'K_SQLITE_SCHEMA_REV', 2 ); // Bump when LegacyDatabaseBridge::installLegacySchema() changes
 
     if( file_exists(K_COUCH_DIR.'config.php') ){
         require_once( K_COUCH_DIR.'config.php' );
@@ -61,46 +87,53 @@
     if( function_exists('mb_internal_encoding') ) mb_internal_encoding( K_CHARSET );
     define( 'K_CACHE_OPCODES', '1' );
     define( 'K_CACHE_SETTINGS', '0' );
-    if( !defined('K_CACHE_DIR') ) define( 'K_CACHE_DIR', K_COUCH_DIR . 'cache/' );
+    if( !defined('K_CACHE_DIR') ) define( 'K_CACHE_DIR', dirname(K_COUCH_DIR) . '/storage/cache/' );
 
     // Check license
     // Ultra-simplified now that there is no IonCube involved :)
     if( !defined('K_PAID_LICENSE') ) define( 'K_PAID_LICENSE', 0 );
     if( !defined('K_REMOVE_FOOTER_LINK') ) define( 'K_REMOVE_FOOTER_LINK', 0 );
 
+    $k_is_trusted_proxy = defined('K_TRUSTED_PROXIES') && is_array(K_TRUSTED_PROXIES) && in_array($_SERVER['REMOTE_ADDR'] ?? '', K_TRUSTED_PROXIES, true);
     if( !defined('K_HTTPS') ) define( 'K_HTTPS', (
-        ( isset($_SERVER['HTTPS']) && (strtolower($_SERVER['HTTPS'])=='on' || strval($_SERVER['HTTPS'])=='1') ) ||
+        ( isset($_SERVER['HTTPS']) && (strtolower((string)$_SERVER['HTTPS'])=='on' || strval($_SERVER['HTTPS'])=='1') ) ||
         ( isset($_SERVER['SERVER_PORT']) && $_SERVER['SERVER_PORT']=='443' ) ||
-        ( isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO']=='https' ) ||
-        ( isset($_SERVER['HTTP_X_FORWARDED_SSL']) && strtolower($_SERVER['HTTP_X_FORWARDED_SSL'])=='on')
+        ( $k_is_trusted_proxy && isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string)$_SERVER['HTTP_X_FORWARDED_PROTO'])=='https' ) ||
+        ( $k_is_trusted_proxy && isset($_SERVER['HTTP_X_FORWARDED_SSL']) && strtolower((string)$_SERVER['HTTP_X_FORWARDED_SSL'])=='on')
     ) ? 1 : 0 );
 
+    $k_url_validator = new \CouchCMS\Security\UrlValidator();
+    $k_allowed_hosts = (defined('K_ALLOWED_HOSTS') && is_array(K_ALLOWED_HOSTS)) ? K_ALLOWED_HOSTS : [ (string)($_SERVER['SERVER_NAME'] ?? 'localhost') ];
+    $k_safe_host = $k_url_validator->resolveAllowedHost((string)($_SERVER['HTTP_HOST'] ?? ''), $k_allowed_hosts, (string)($k_allowed_hosts[0] ?? 'localhost'));
+
     // Check if a cached version of the requested page may be used
-    if ( !K_SITE_OFFLINE && !defined('K_ADMIN') && K_USE_CACHE && $_SERVER['REQUEST_METHOD']!='POST' ){
+    if ( !K_SITE_OFFLINE && !defined('K_ADMIN') && K_USE_CACHE && ($_SERVER['REQUEST_METHOD'] ?? 'GET')!='POST' ){
 
         $auth = 0; $no_cache = 0;
+        $k_session_cookie = session_name();
         foreach( $_COOKIE as $k=>$v ){
-            if( preg_match("/^couchcms_\w{11,}/", $k) ){
+            if( $k === $k_session_cookie || preg_match("/^couchcms_\w{11,}/", (string)$k) ){
                 $auth = 1;
                 break;
             }
         }
 
-        if( isset($_GET['nc']) && trim($_GET['nc'])=='1' ){
+        if( isset($_GET['nc']) && trim((string)$_GET['nc'])=='1' ){
             $no_cache = 1;
         }
 
-        // Authenticated users will always be served dynamically generated pages
+        // Authenticated or session-bound users will always be served dynamically generated pages
         // Same if no_cache explicity asked for.
         if( !$auth && !$no_cache ){
             $k_cache_dir = K_CACHE_DIR;
             if( is_writable($k_cache_dir) ){
 
-                $k_cache_url = 'http' . ((K_HTTPS) ? 's://' : '://') . $_SERVER['HTTP_HOST'] .
-                                (($_SERVER['SERVER_PORT']!='80' && $_SERVER['SERVER_PORT']!='443' && (strpos($_SERVER['HTTP_HOST'], ':')===false)) ? ':' . $_SERVER['SERVER_PORT'] : '') .
-                                $_SERVER['REQUEST_URI'];
+                $k_server_port = (string)($_SERVER['SERVER_PORT'] ?? '80');
+                $k_cache_url = 'http' . ((K_HTTPS) ? 's://' : '://') . $k_safe_host .
+                                (($k_server_port!='80' && $k_server_port!='443' && (strpos($k_safe_host, ':')===false)) ? ':' . $k_server_port : '') .
+                                (string)($_SERVER['REQUEST_URI'] ?? '/');
 
-                $k_cache_file = $k_cache_dir . md5($k_cache_url) . '.dat';
+                $k_cache_file = $k_cache_dir . hash('sha256', $k_cache_url) . '.json';
                 if( file_exists($k_cache_file) ){
 
                     // Check if the cache has not expired
@@ -109,9 +142,10 @@
 
                     if( $file_time > $cache_invalidated_time ){
                         // Send back the cached contents
-                        $pg = @unserialize( file_get_contents($k_cache_file) );
-                        if( $pg ){
-                            if( $pg['redirect_url'] ){
+                        $raw_cache = @file_get_contents($k_cache_file);
+                        $pg = is_string($raw_cache) ? json_decode($raw_cache, true) : null;
+                        if( is_array($pg) ){
+                            if( !empty($pg['redirect_url']) ){
                                 if( $pg['redirect_url']===$k_cache_url ){ // corner case
                                     @unlink( $k_cache_file );
                                 }
@@ -121,9 +155,11 @@
                                 }
                             }
                             else{
-                                $html = $pg['cached_html'];
-                                $mime_type = $pg['mime_type'];
-                                $res_404 = $pg['res_404'];
+                                $html = isset( $pg['cached_html_b64'] )
+                                    ? (string)base64_decode( (string)$pg['cached_html_b64'], true )
+                                    : (string)($pg['cached_html'] ?? '');
+                                $mime_type = (string)($pg['mime_type'] ?? 'Content-Type: text/html; charset=utf-8');
+                                $res_404 = !empty($pg['res_404']);
                                 if( strlen(trim($html)) ){
                                     if( $res_404 ){
                                         header('HTTP/1.1 404 Not Found');
@@ -180,18 +216,33 @@
     }
     if( !defined('K_HTML4_SELFCLOSING_TAGS') ) define( 'K_HTML4_SELFCLOSING_TAGS', 0 );
 
-    if( version_compare( '5.3.0', phpversion(), '>' ) ) {
-        die( 'You are using PHP version '. phpversion().' but the CMS requires at least 5.3.0' );
+    if( version_compare( '8.5.0', PHP_VERSION, '>' ) ) {
+        die( 'You are using PHP version '. PHP_VERSION .' but the CMS requires at least 8.5.0' );
     }
 
     // Refuse to run on IIS
-    $web_server = strtolower( $_SERVER['SERVER_SOFTWARE'] );
+    $web_server = strtolower( (string)($_SERVER['SERVER_SOFTWARE'] ?? '') );
     if( (strpos($web_server, 'microsoft')!==false) && (strpos($web_server, 'iis')!==false) ){
         die( 'Microsoft-IIS Web Server not supported by CMS' );
     }
 
-    if( !extension_loaded('mysql') ){
-        include_once( K_COUCH_DIR . 'includes/mysql2i/mysql2i.class.php' );
+    if( !defined('K_DB_TABLES_PREFIX') ) define( 'K_DB_TABLES_PREFIX', '' );
+    if( !defined('K_TBL_TEMPLATES') ) define( 'K_TBL_TEMPLATES', K_DB_TABLES_PREFIX . 'couch_templates' );
+    if( !defined('K_TBL_FIELDS') ) define( 'K_TBL_FIELDS', K_DB_TABLES_PREFIX . 'couch_fields' );
+    if( !defined('K_TBL_PAGES') ) define( 'K_TBL_PAGES', K_DB_TABLES_PREFIX . 'couch_pages' );
+    if( !defined('K_TBL_FOLDERS') ) define( 'K_TBL_FOLDERS', K_DB_TABLES_PREFIX . 'couch_folders' );
+    if( !defined('K_TBL_USERS') ) define( 'K_TBL_USERS', K_DB_TABLES_PREFIX . 'couch_users' );
+    if( !defined('K_TBL_USER_LEVELS') ) define( 'K_TBL_USER_LEVELS', K_DB_TABLES_PREFIX . 'couch_levels' );
+    if( !defined('K_TBL_SETTINGS') ) define( 'K_TBL_SETTINGS', K_DB_TABLES_PREFIX . 'couch_settings' );
+    if( !defined('K_TBL_DATA_TEXT') ) define( 'K_TBL_DATA_TEXT', K_DB_TABLES_PREFIX . 'couch_data_text' );
+    if( !defined('K_TBL_DATA_NUMERIC') ) define( 'K_TBL_DATA_NUMERIC', K_DB_TABLES_PREFIX . 'couch_data_numeric' );
+    if( !defined('K_TBL_FULLTEXT') ) define( 'K_TBL_FULLTEXT', K_DB_TABLES_PREFIX . 'couch_fulltext' );
+    if( !defined('K_TBL_COMMENTS') ) define( 'K_TBL_COMMENTS', K_DB_TABLES_PREFIX . 'couch_comments' );
+    if( !defined('K_TBL_RELATIONS') ) define( 'K_TBL_RELATIONS', K_DB_TABLES_PREFIX . 'couch_relations' );
+    if( !defined('K_TBL_ATTACHMENTS') ) define( 'K_TBL_ATTACHMENTS', K_DB_TABLES_PREFIX . 'couch_attachments' );
+    if( !defined('K_TBL_SUB_TEMPLATES') ) define( 'K_TBL_SUB_TEMPLATES', K_DB_TABLES_PREFIX . 'couch_sub_templates' );
+    if( !class_exists('KDB', false) ){
+        class_alias( \CouchCMS\Storage\Sqlite\LegacyDatabaseBridge::class, 'KDB' );
     }
 
     if ( !defined('K_SITE_DIR') ) define( 'K_SITE_DIR', dirname( K_COUCH_DIR ) . '/' );
@@ -263,8 +314,9 @@
             die( 'Please define your website\'s URL in config.php' );
         }
 
-        $url .= $_SERVER['HTTP_HOST'];
-        if( strpos($_SERVER['HTTP_HOST'], ':')===false ) $url .= $port;
+        $url .= $k_safe_host;
+        $k_port_check = (string)($_SERVER['SERVER_PORT'] ?? '80');
+        if( strpos($k_safe_host, ':')===false && $k_port_check!='80' && $k_port_check!='443' ) $url .= $port;
         $url .= $subdomain;
 
         define( 'K_SITE_URL', $url );
@@ -303,35 +355,42 @@
     }
     unset( $t );
 
-    if( version_compare(phpversion(), "5.4.0", "<") ){
-        if( get_magic_quotes_gpc() ){
-            $_GET = $FUNCS->stripslashes_deep( $_GET );
-            $_POST = $FUNCS->stripslashes_deep( $_POST );
-            $_COOKIE = $FUNCS->stripslashes_deep( $_COOKIE );
-        }
-    }
     $__GET = $_GET; // save a pristine copy of $_GET before sanitizing the values
     $_GET = $FUNCS->sanitize_deep( $_GET );
 
-    require_once( K_COUCH_DIR.'db.php' );
-
-    $DB = new KDB();
+    $sqlitePath = defined('K_SQLITE_PATH') ? (string)K_SQLITE_PATH : (dirname(K_COUCH_DIR) . '/storage/database/couch.sqlite');
+    $DB = new \CouchCMS\Storage\Sqlite\LegacyDatabaseBridge( $sqlitePath );
     if( !$DB->connect() ){
-        die( '<h1>Could not connect to database</h1>' . mysql_error() );
+        error_log('CouchCMS database connection failed');
+        http_response_code(503);
+        die( '<h1>Service temporarily unavailable</h1>' );
     }
 
     // get Couch's version
+    $_rs = array();
     try{
-        $_rs = @mysql_query( "select k_value from ".K_TBL_SETTINGS." where k_key='k_couch_version'", $DB->conn );
+        if( $DB->is_table_exists(K_TBL_SETTINGS) ){
+            $_rs = $DB->raw_select( "SELECT k_key, k_value FROM ".K_TBL_SETTINGS." WHERE k_key='k_couch_version' OR k_key='k_sqlite_schema_rev'", 'k_key' );
+        }
     }
-    catch( Exception $e ){}
-    if( $_rs && ($_row = mysql_fetch_row( $_rs )) ){
-        $_ver = $_row[0];
-        if( version_compare(K_COUCH_VERSION, $_ver, ">") ){ // Upgrade required
+    catch( Exception $e ){ $_rs = array(); }
+    if( isset($_rs['k_couch_version']['k_value']) ){
+        $_ver = $_rs['k_couch_version']['k_value'];
+        // Revision of the SQLite schema itself (indexes etc.), independent of the Couch version number.
+        $_rev = (int)( $_rs['k_sqlite_schema_rev']['k_value'] ?? 0 );
+        if( version_compare(K_COUCH_VERSION, $_ver, ">") || $_rev < K_SQLITE_SCHEMA_REV ){ // Upgrade required
             require_once( K_COUCH_DIR.'upgrade.php' );
         }
     }
     else{
+        // Prevent anonymous web takeover on uninitialized databases
+        $k_can_install = (PHP_SAPI === 'cli')
+            || (defined('K_ALLOW_WEB_INSTALL') && K_ALLOW_WEB_INSTALL)
+            || (defined('K_INSTALL_TOKEN') && K_INSTALL_TOKEN !== '' && isset($_GET['install_token']) && hash_equals((string)K_INSTALL_TOKEN, (string)$_GET['install_token']));
+        if( !$k_can_install ){
+            http_response_code(503);
+            die( '<h1>CMS installation is locked</h1><p>Enable K_ALLOW_WEB_INSTALL or provide a valid install token in config.php.</p>' );
+        }
         // Couch not yet installed or is the database corrupt?
         // Invoke installation routine and it will fail if any table already exists (i.e. database corrupt)
         define( 'K_INSTALLATION_IN_PROGRESS', 1 );
@@ -437,6 +496,40 @@
     // initialize theming (for the admin panel we'll defer this till the current route is selected)
     if( !defined('K_ADMIN') ){
         $FUNCS->init_render();
+    }
+
+    // Wire automatic sync between KWebpage mutations and Hybrid Filesystem + SQLite indexes
+    if( class_exists(\CouchCMS\Storage\Filesystem\LegacyPageSyncBridge::class) ){
+        $k_content_dir = defined('K_CONTENT_DIR') ? (string)K_CONTENT_DIR : (dirname(K_COUCH_DIR) . '/content/');
+        $k_sync_bridge = new \CouchCMS\Storage\Filesystem\LegacyPageSyncBridge(
+            new \CouchCMS\Storage\Filesystem\ContentSyncService(
+                new \CouchCMS\Storage\Filesystem\ContentFileStore( $k_content_dir ),
+                new \CouchCMS\Storage\Sqlite\SqliteIndexRepository( $DB->connection() ),
+            ),
+        );
+        // The content/ tree and its index are a projection of the legacy tables. A failure while
+        // writing the projection must never abort (and thereby roll back) the page save itself;
+        // it is logged and can be repaired later with the CLI rebuild/sync commands.
+        $FUNCS->add_event_listener( 'page_saved', static function( $page, $errors ) use ( $k_sync_bridge ){
+            if( !$errors && is_object($page) ){
+                try{
+                    $k_sync_bridge->onPageSaved( $page );
+                }
+                catch( \Throwable $e ){
+                    error_log( 'CouchCMS: content sync failed for page ' . (int)($page->id ?? 0) . ': ' . $e->getMessage() );
+                }
+            }
+        } );
+        $FUNCS->add_event_listener( 'page_deleted', static function( $page ) use ( $k_sync_bridge ){
+            if( is_object($page) ){
+                try{
+                    $k_sync_bridge->onPageDeleted( $page );
+                }
+                catch( \Throwable $e ){
+                    error_log( 'CouchCMS: content sync failed while deleting page ' . (int)($page->id ?? 0) . ': ' . $e->getMessage() );
+                }
+            }
+        } );
     }
 
     // All addons loaded at this point

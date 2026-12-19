@@ -553,7 +553,7 @@ class Securimage {
 
     $end = $start + rand(75, 110);
 
-    imagearc($this->im, $xpos, $ypos, $width, $height, $start, $end, $linecolor);
+    imagearc($this->im, (int)$xpos, (int)$ypos, (int)round($width), (int)round($height), (int)$start, (int)$end, $linecolor);
 
     $color = $colors[rand(0, sizeof($colors) - 1)];
     $linecolor = imagecolorallocate($this->im, hexdec(substr($color, 1, 2)), hexdec(substr($color, 3, 2)), hexdec(substr($color, 5, 2)));
@@ -569,7 +569,7 @@ class Securimage {
 
     $end = $start + rand(75, 100);
 
-    imagearc($this->im, $this->image_width * .75, $ypos, $width, $height, $start, $end, $linecolor);
+    imagearc($this->im, (int)round($this->image_width * .75), (int)$ypos, (int)round($width), (int)round($height), (int)$start, (int)$end, $linecolor);
   }
 
   /**
@@ -623,21 +623,21 @@ class Securimage {
         $font = $this->gd_font_file;
       }
 
-      $color = imagecolorallocate($this->im, hexdec(substr($this->text_color, 1, 2)), hexdec(substr($this->text_color, 3, 2)), hexdec(substr($this->text_color, 5, 2)));
-      imagestring($this->im, $font, $this->text_x_start, ($this->image_height / 2) - ($this->gd_font_size / 2), $this->code, $color);
+      $color = imagecolorallocate($this->im, (int)hexdec(substr($this->text_color, 1, 2)), (int)hexdec(substr($this->text_color, 3, 2)), (int)hexdec(substr($this->text_color, 5, 2)));
+      imagestring($this->im, $font, (int)$this->text_x_start, (int)(($this->image_height / 2) - ($this->gd_font_size / 2)), $this->code, $color);
 
     } else { //ttf font
       if($this->use_transparent_text == true) {
         $alpha = intval($this->text_transparency_percentage / 100 * 127);
-        $font_color = imagecolorallocatealpha($this->im, hexdec(substr($this->text_color, 1, 2)), hexdec(substr($this->text_color, 3, 2)), hexdec(substr($this->text_color, 5, 2)), $alpha);
+        $font_color = imagecolorallocatealpha($this->im, (int)hexdec(substr($this->text_color, 1, 2)), (int)hexdec(substr($this->text_color, 3, 2)), (int)hexdec(substr($this->text_color, 5, 2)), $alpha);
       } else { //no transparency
-        $font_color = imagecolorallocate($this->im, hexdec(substr($this->text_color, 1, 2)), hexdec(substr($this->text_color, 3, 2)), hexdec(substr($this->text_color, 5, 2)));
+        $font_color = imagecolorallocate($this->im, (int)hexdec(substr($this->text_color, 1, 2)), (int)hexdec(substr($this->text_color, 3, 2)), (int)hexdec(substr($this->text_color, 5, 2)));
       }
 
       $x = $this->text_x_start;
       $strlen = strlen($this->code);
-      $y_min = ($this->image_height / 2) + ($this->font_size / 2) - 2;
-      $y_max = ($this->image_height / 2) + ($this->font_size / 2) + 2;
+      $y_min = (int)(($this->image_height / 2) + ($this->font_size / 2) - 2);
+      $y_max = (int)(($this->image_height / 2) + ($this->font_size / 2) + 2);
       $colors = explode(',', $this->multi_text_color);
 
       for($i = 0; $i < $strlen; ++$i) {
@@ -645,16 +645,16 @@ class Securimage {
         $y = rand($y_min, $y_max);
         if ($this->use_multi_text == true) {
           $idx = rand(0, sizeof($colors) - 1);
-          $r = substr($colors[$idx], 1, 2);
-          $g = substr($colors[$idx], 3, 2);
-          $b = substr($colors[$idx], 5, 2);
+          $r = (int)hexdec(substr($colors[$idx], 1, 2));
+          $g = (int)hexdec(substr($colors[$idx], 3, 2));
+          $b = (int)hexdec(substr($colors[$idx], 5, 2));
           if($this->use_transparent_text == true) {
-            $font_color = imagecolorallocatealpha($this->im, "0x$r", "0x$g", "0x$b", $alpha);
+            $font_color = imagecolorallocatealpha($this->im, $r, $g, $b, $alpha);
           } else {
-            $font_color = imagecolorallocate($this->im, "0x$r", "0x$g", "0x$b");
+            $font_color = imagecolorallocate($this->im, $r, $g, $b);
           }
         }
-        @imagettftext($this->im, $this->font_size, $angle, $x, $y, $font_color, $this->ttf_file, $this->code[$i]);
+        @imagettftext($this->im, $this->font_size, $angle, (int)$x, (int)$y, $font_color, $this->ttf_file, $this->code[$i]);
 
         $x += rand($this->text_minimum_distance, $this->text_maximum_distance);
       } //for loop
@@ -763,7 +763,7 @@ class Securimage {
         break;
     }
 
-    imagedestroy($this->im);
+    $this->im = null;
   }
 
   /**

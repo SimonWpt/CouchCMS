@@ -1,0 +1,10 @@
+parameters:
+    level: 9
+    paths:
+        - src
+        - tests
+    scanFiles:
+        - couch/parser/parser.php
+        - couch/route.php
+    treatPhpDocTypesAsCertain: false
+    tmpDir: /tmp/phpstan-couchcms

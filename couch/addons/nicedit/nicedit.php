@@ -38,6 +38,8 @@
     if ( !defined('K_COUCH_DIR') ) die(); // cannot be loaded directly
 
     class Nicedit extends KUserDefinedField{
+        var $buttons = '';
+        var $maxheight = '';
 
         static function handle_params( $params ){
             global $FUNCS, $AUTH;
@@ -140,9 +142,11 @@
                 $FUNCS->load_js( NICEDIT_URL . 'nicedit.js' );
                 $FUNCS->load_css( NICEDIT_URL . 'nicedit.css' );
             }
+            $html = '';
+            $rtl = '';
             $style = ( $this->height ) ? 'height:'.$this->height.'px; ' : '';
             $style .= ( $this->width ) ? 'width:'.$this->width.'px; ' : 'width:100%; ';
-            $html .= '<div class="nicEdit-wrapper" style="'.( $this->width ? 'width:'.$this->width.'px;' : 'width:100%;').'"><textarea id="' . $input_id . '" name="'. $input_name .'" '.$rtl.' rows="12" cols="79" style="'.$style.'" '.$extra.'>'. htmlspecialchars( $this->get_data(), ENT_QUOTES, K_CHARSET ) .'</textarea></div>';
+            $html .= '<div class="nicEdit-wrapper" style="'.( $this->width ? 'width:'.$this->width.'px;' : 'width:100%;').'"><textarea id="' . $input_id . '" name="'. $input_name .'" '.$rtl.' rows="12" cols="79" style="'.$style.'" '.$extra1.'>'. htmlspecialchars( (string)$this->get_data(), ENT_QUOTES, K_CHARSET ) .'</textarea></div>';
 
             if( $this->maxheight && $this->height && ($this->maxheight < $this->height) ){
                 $this->maxheight = $this->height;

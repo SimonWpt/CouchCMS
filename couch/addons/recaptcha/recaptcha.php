@@ -6,6 +6,9 @@ if( !defined('K_RECAPTCHA_SITE_KEY') ) define( 'K_RECAPTCHA_SITE_KEY', '' );
 if( !defined('K_RECAPTCHA_SECRET_KEY') ) define( 'K_RECAPTCHA_SECRET_KEY', '' );
 
 class KReCaptchaForm extends KUserDefinedFormField{
+    var $theme = 'light';
+    var $size = 'normal';
+
     static function handle_params( $params, $node ){
         global $FUNCS;
         $attr = $FUNCS->get_named_vars(
@@ -19,8 +22,6 @@ class KReCaptchaForm extends KUserDefinedFormField{
     }
 
     function validate(){
-        if( $this->k_inactive ) return true;
-
         if( empty($_REQUEST['g-recaptcha-response']) ){
             $this->err_msg = 'reCAPTCHA is incomplete'; // TODO: localize string
             return false;
@@ -54,7 +55,6 @@ class KReCaptchaForm extends KUserDefinedFormField{
             }
 
             $response = curl_exec( $ch );
-            curl_close( $ch );
         }
         else{
             $peer_key = version_compare( PHP_VERSION, '5.6.0', '<' ) ? 'CN_name' : 'peer_name';

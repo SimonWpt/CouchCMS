@@ -72,24 +72,29 @@
         // This is where all the action lies
         function validate(){
             global $FUNCS, $DB, $CTX;
-            if( $this->k_inactive ) return true;
 
-            $ip_addr = trim( $FUNCS->cleanXSS(strip_tags($_SERVER['REMOTE_ADDR'])) );
-            $ts = strtotime( $FUNCS->get_current_desktop_time() ) - $this->interval;
+            $ip_addr = trim( $FUNCS->cleanXSS(strip_tags((string)($_SERVER['REMOTE_ADDR'] ?? ''))) );
+            $ts = strtotime( $FUNCS->get_current_desktop_time() ) - (int)$this->interval;
 
-            $sql = "creation_IP='" .$DB->sanitize( $ip_addr ). "' AND ";
-            $sql .= "creation_date>='".$DB->sanitize( date( 'Y-m-d H:i:s', $ts ) )."' ORDER BY creation_date DESC LIMIT 1";
-            $rs = $DB->select( K_TBL_PAGES, array('id', 'creation_date'), $sql );
-            if( count($rs) ){
-                // calculate how many seconds to wait before submission is allowed
-                $seconds_remaining = strtotime( $rs[0]['creation_date'] ) - $ts;
-                $CTX->set( 'k_error_'.$this->name.'_wait', $seconds_remaining );
+            $lock_name = 'throttle_' . md5( $ip_addr );
+            $DB->get_lock( $lock_name );
+            try {
+                $sql = "creation_IP='" .$DB->sanitize( $ip_addr ). "' AND ";
+                $sql .= "creation_date>='".$DB->sanitize( date( 'Y-m-d H:i:s', $ts ) )."' ORDER BY creation_date DESC LIMIT 1";
+                $rs = $DB->select( K_TBL_PAGES, array('id', 'creation_date'), $sql );
+                if( count($rs) ){
+                    // calculate how many seconds to wait before submission is allowed
+                    $seconds_remaining = strtotime( $rs[0]['creation_date'] ) - $ts;
+                    $CTX->set( 'k_error_'.$this->name.'_wait', $seconds_remaining );
 
-                // send back error
-                $this->err_msg = $this->message;
-                return false;
+                    // send back error
+                    $this->err_msg = $this->message;
+                    return false;
+                }
+                return true;
+            } finally {
+                $DB->release_lock( $lock_name );
             }
-            return true;
         }
 
     }// end class KThrottle

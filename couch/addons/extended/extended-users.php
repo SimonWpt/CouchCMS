@@ -45,7 +45,7 @@
 
             if( !strlen($this->users_tpl) ){
                 $user->_assoc_page = '';
-                return;
+                return $user->_assoc_page;
             }
 
             // custom template is set. Pass it through some sanity checks
@@ -275,12 +275,12 @@
                 $user->populate_fields();
 
                 // sync data from page to user
-                $title = trim( $pg->_fields['k_page_title']->get_data() );
-                $name = trim( $pg->_fields['k_page_name']->get_data() );
-                $email = trim( $pg->_fields['extended_user_email']->get_data() );
-                $date = trim( $pg->_fields['k_publish_date']->get_data() );
-                $pwd = trim( $pg->_fields['extended_user_password']->get_data() );
-                $pwd2 = trim( $pg->_fields['extended_user_password_repeat']->get_data() );
+                $title = trim( (string)$pg->_fields['k_page_title']->get_data() );
+                $name = trim( (string)$pg->_fields['k_page_name']->get_data() );
+                $email = trim( (string)$pg->_fields['extended_user_email']->get_data() );
+                $date = trim( (string)$pg->_fields['k_publish_date']->get_data() );
+                $pwd = trim( (string)$pg->_fields['extended_user_password']->get_data() );
+                $pwd2 = trim( (string)$pg->_fields['extended_user_password_repeat']->get_data() );
 
                 $user->fields[0]->store_posted_changes( $name );
                 $user->fields[1]->store_posted_changes( $title );
@@ -395,28 +395,35 @@
         function _process_activation(){
             global $FUNCS, $DB, $AUTH;
 
-            $data = $_GET['key'];
+            $data = (string)($_GET['key'] ?? '');
             $data = str_replace( ' ', '+', $data );
-            list( $user, $key, $expiry, $hash ) = explode( '|', $data );
+            $parts = explode( '|', $data );
+            if( count($parts) !== 4 ){
+                return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
+            }
+            list( $user, $key, $expiry, $hash ) = $parts;
 
             // check if link has not expired
-            if( time() > $expiry ){
+            if( time() > (int)$expiry ){
                 return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
             }
 
             // next verify hash to make sure the data has not been tampered with.
-            if( $data !== $AUTH->get_hash($user, $key, $expiry) ){
+            if( !hash_equals($AUTH->get_hash($user, $key, $expiry), $data) ){
                 return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
             }
 
-            // finally check if activation key still exists for the user
-            // get the user with this activation key
-            $rs = $DB->select( K_TBL_USERS, array('id'), "name='" . $DB->sanitize( $user )."' AND activation_key='".$DB->sanitize( $key )."'" );
-            if( !count($rs) ){
+            // finally check if activation key still exists for the user (and account is not admin-locked)
+            $rs = $DB->select( K_TBL_USERS, array('id', 'activation_key'), "name='" . $DB->sanitize( $user )."' AND activation_key='".$DB->sanitize( $key )."'" );
+            if( !count($rs) || trim((string)$rs[0]['activation_key']) === '' ){
                 return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
             }
             else{
-                $user = new KUser( $rs[0]['id'], 1 );
+                $user_id = (int)$rs[0]['id'];
+                if( $FUNCS->get_setting('admin_disabled_user_' . $user_id) === '1' ){
+                    return $FUNCS->raise_error( $FUNCS->t('account_disabled') );
+                }
+                $user = new KUser( $user_id, 1 );
                 $user->populate_fields();
                 $user->fields[4]->store_posted_changes( 0 ); // enable user
                 $access_level = $AUTH->user->access_level;
@@ -550,9 +557,9 @@
         function _reset_password( $send_mail ){
             global $DB, $FUNCS, $AUTH, $CTX;
 
-            $data = $_GET['key'];
+            $data = ( isset($_GET['key']) && is_string($_GET['key']) ) ? $_GET['key'] : '';
             $data = str_replace( ' ', '+', $data );
-            list( $name, $key, $expiry, $hash ) = explode( '|', $data );
+            list( $name, $key, $expiry, $hash ) = array_pad( explode( '|', $data, 4 ), 4, '' );
 
             // check if link has not expired
             if( time() > $expiry ){
@@ -731,7 +738,13 @@
         function add_test_login_cookie( &$html, &$PAGE ){
             if( strlen($this->login_tpl) && $PAGE->tpl_name==$this->login_tpl ){
                 global $AUTH;
-                setcookie( 'couchcms_testcookie', 'CouchCMS test cookie', 0, $AUTH->cookie_path, null, K_HTTPS ? true : null );
+                setcookie( 'couchcms_testcookie', 'CouchCMS test cookie', array(
+                    'expires'  => 0,
+                    'path'     => (string)$AUTH->cookie_path,
+                    'secure'   => (bool)K_HTTPS,
+                    'httponly' => true,
+                    'samesite' => 'Lax',
+                ) );
             }
         }
 

@@ -1,13 +1,6 @@
 <cms:if "<cms:gpc 'close' method='get' />" >
+    <cms:capture into='mosaic_tile_html' scope='global'><cms:mosaic_render_created_tile /></cms:capture>
     <cms:hide>
-        <cms:php>
-            global $CTX, $PAGE, $FUNCS;
-
-            $link = $FUNCS->generate_route( $PAGE->tpl_name, 'edit_view', array('nonce'=>$FUNCS->create_nonce('edit_page_'.$PAGE->id), 'id'=>$PAGE->id) );
-            $CTX->set( 'update_link', $link );
-            $CTX->set_object( 'k_bound_page', $PAGE, 'global' );
-        </cms:php>
-            
         <cms:admin_add_js>
             $(function(){
                 if( window.parent && window.parent.KMosaic && window.parent.KMosaic.callBack ){
@@ -18,7 +11,7 @@
         </cms:admin_add_js>
     </cms:hide>
     <div id='mosaic_content' style="display:none;">
-        <cms:php>echo KMosaic::_get_default_content( '<cms:show k_template_id />', 1 );</cms:php>
+        <cms:show mosaic_tile_html />
     </div>
 <cms:else />
     <div id="k-modal-body">

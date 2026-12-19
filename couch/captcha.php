@@ -53,6 +53,17 @@
         }
 
         function saveData(){
+            $slots = array();
+            foreach( array_keys($_SESSION) as $k ){
+                if( str_starts_with((string)$k, 'securimage_code_value') ){
+                    $slots[] = $k;
+                }
+            }
+            if( count($slots) >= 5 ){
+                foreach( array_slice($slots, 0, count($slots) - 4) as $oldKey ){
+                    unset( $_SESSION[$oldKey] );
+                }
+            }
             $_SESSION['securimage_code_value'.$this->captcha_num] = strtolower($this->code);
         }
 
@@ -61,7 +72,7 @@
         }
     }
 
-    if( isset($_GET['c']) && is_numeric($_GET['c']) && !preg_match("/[^0-9]/", $_GET['c']) ){
+    if( isset($_GET['c']) && is_string($_GET['c']) && preg_match('/^\d{1,4}$/', $_GET['c']) === 1 ){
         $img = new securimage_ex();
         $img->ttf_file = K_COUCH_DIR. 'includes/securimage/elephant.ttf';
         $img->show();

@@ -20,7 +20,7 @@
             $skip_ckeditor = ( trim($skip_ckeditor)==1 ) ? 1 : 0;
             $no_border = ( trim($no_border)==1 ) ? 1 : 0; // border around contenteditable areas
             $prompt_text = trim( $prompt_text );
-            $prompt_text = strlen( $prompt_text ) ? str_replace( "'", "\'", $prompt_text ) : 'Inline-edit has unsaved changes';
+            $prompt_text = strlen( $prompt_text ) ? $prompt_text : 'Inline-edit has unsaved changes';
 
             $js_link = K_ADMIN_URL . 'addons/inline/tinybox2/tinybox.js?ver='.K_INLINE_BUILD;
             $css_link = K_ADMIN_URL . 'addons/inline/tinybox2/style.css?ver='.K_INLINE_BUILD;
@@ -128,7 +128,7 @@
                 $html = ' data-k-inline="'.$url.'" data-k-toolbar="'.$toolbar.'" contenteditable="true" ';
                 if( $toolbar=='custom' ){
                     $custom_toolbar = Inline::_toolbar( $custom_toolbar );
-                    $html .= "data-k-custom-toolbar='$custom_toolbar' ";
+                    $html .= 'data-k-custom-toolbar="' . htmlspecialchars( $custom_toolbar, ENT_QUOTES, K_CHARSET ) . '" ';
                 }
                 if( strlen($custom_styles) ){
                     list( $custom_style_name, $custom_style_file ) = array_map( "trim", explode( '=', $custom_styles ) );
@@ -146,85 +146,50 @@
             return $html;
         }
 
+        // Converts the 'custom_toolbar' parameter (rows separated by '|', buttons by ',') into the
+        // JSON definition of a Quill toolbar. The parameter uses the button names of the CKEditor the
+        // inline editor was originally built upon: those that have a counterpart in Quill are translated,
+        // all others (as well as custom '#' buttons and '-' separators) are dropped.
         static function _toolbar( $str_toolbar ){
+            $available_buttons = array(
+                'bold'=>'bold',
+                'italic'=>'italic',
+                'underline'=>'underline',
+                'strike'=>'strike',
+                'subscript'=>array( 'script'=>'sub' ),
+                'superscript'=>array( 'script'=>'super' ),
+                'justifyleft'=>array( 'align'=>'' ),
+                'justifycenter'=>array( 'align'=>'center' ),
+                'justifyright'=>array( 'align'=>'right' ),
+                'justifyblock'=>array( 'align'=>'justify' ),
+                'numberedlist'=>array( 'list'=>'ordered' ),
+                'bulletedlist'=>array( 'list'=>'bullet' ),
+                'outdent'=>array( 'indent'=>'-1' ),
+                'indent'=>array( 'indent'=>'+1' ),
+                'blockquote'=>'blockquote',
+                'removeformat'=>'clean',
+                'link'=>'link',
+                'format'=>array( 'header'=>array(1, 2, 3, 4, false) ),
+                'textcolor'=>array( 'color'=>array() ),
+                'bgcolor'=>array( 'background'=>array() ),
+            );
 
-            if( $str_toolbar ){
-                $available_buttons = array(
-                    'bold'=>'Bold',
-                    'italic'=>'Italic',
-                    'underline'=>'Underline',
-                    'strike'=>'Strike',
-                    'subscript'=>'Subscript',
-                    'superscript'=>'Superscript',
-                    'justifyleft'=>'JustifyLeft',
-                    'justifycenter'=>'JustifyCenter',
-                    'justifyright'=>'JustifyRight',
-                    'justifyblock'=>'JustifyBlock',
-                    'numberedlist'=>'NumberedList',
-                    'bulletedlist'=>'BulletedList',
-                    'outdent'=>'Outdent',
-                    'indent'=>'Indent',
-                    'blockquote'=>'Blockquote',
-                    'undo'=>'Undo',
-                    'redo'=>'Redo',
-                    'removeformat'=>'RemoveFormat',
-                    'cut'=>'Cut',
-                    'copy'=>'Copy',
-                    'paste'=>'Paste',
-                    'pastetext'=>'PasteText',
-                    'pastefromword'=>'PasteFromWord',
-                    'image'=>'Image',
-                    'table'=>'Table',
-                    'horizontalrule'=>'HorizontalRule',
-                    'smiley'=>'Smiley',
-                    'specialchar'=>'SpecialChar',
-                    'pagebreak'=>'PageBreak',
-                    'link'=>'Link',
-                    'unlink'=>'Unlink',
-                    'anchor'=>'Anchor',
-                    'styles'=>'Styles',
-                    'format'=>'Format',
-                    'font'=>'Font',
-                    'fontsize'=>'FontSize',
-                    'textcolor'=>'TextColor',
-                    'bgcolor'=>'BGColor',
-                    'showblocks'=>'ShowBlocks',
-                    'spellchecker'=>'SpellChecker',
-                    '-'=>'-',
-                    '_'=>'-'
-                );
-
-                $str_tb_buttons = '';
-                $row_sep = '';
-                $arr_toolbars = array_map( "trim", explode( '|', $str_toolbar ) );
-                foreach( $arr_toolbars as $toolbar ){
-                    $arr_buttons = array_map( "trim", explode( ',', $toolbar ) );
-                    if( count($arr_buttons)==1 && $arr_buttons[0]=='' ){
-                        $str_tb_buttons .= $row_sep . '"/"';
-                        $row_sep = ',';
-                    }
-                    else{
-                        $btn_sep = '';
-                        $str_tmp = '';
-                        foreach( $arr_buttons as $btn ){
-                            if( array_key_exists( strtolower($btn), $available_buttons ) ){
-                                $str_tmp .= $btn_sep . '"' . $available_buttons[strtolower($btn)] . '"';
-                                $btn_sep = ',';
-                            }
-                            // Check if a custom button specified (starts with a #)
-                            elseif( substr($btn, 0, 1)=='#' ){
-                                $str_tmp .= $btn_sep . '"' . substr( $btn, 1 ) . '"';
-                                $btn_sep = ',';
-                            }
-                        }
-                        if( strlen($str_tmp) ){
-                            $str_tb_buttons .= $row_sep . '['.$str_tmp.']';
-                            $row_sep = ',';
-                        }
+            $arr_tb = array();
+            $arr_toolbars = array_map( "trim", explode( '|', (string)$str_toolbar ) );
+            foreach( $arr_toolbars as $toolbar ){
+                $arr_buttons = array_map( "trim", explode( ',', $toolbar ) );
+                $arr_tmp = array();
+                foreach( $arr_buttons as $btn ){
+                    $btn = strtolower( $btn );
+                    if( array_key_exists($btn, $available_buttons) && !in_array($available_buttons[$btn], $arr_tmp, true) ){
+                        $arr_tmp[] = $available_buttons[$btn];
                     }
                 }
+                if( count($arr_tmp) ) $arr_tb[] = $arr_tmp;
             }
-            return '[' . $str_tb_buttons  . $row_sep . '["inlinesave"]]';
+
+            $json = json_encode( $arr_tb, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP );
+            return ( $json===false ) ? '[]' : $json;
         }
 
         static function register_admin_routes(){

@@ -567,7 +567,7 @@
                         $arr_default_fields[$k] = array_merge( $arr_default_fields[$k], $v );
                     }
                     else{
-                        if( trim($v['group'])=='' ){ $v['group']='_custom_fields_'; }
+                        if( !isset($v['group']) || trim((string)$v['group'])=='' ){ $v['group']='_custom_fields_'; }
                         $arr_default_fields[$k] = $v;
                     }
                 }
@@ -790,7 +790,7 @@
 
         // route filters
         static function resolve_page( $route, $act ){
-            global $FUNCS, $DB, $PAGE, $CTX;
+            global $FUNCS, $DB, $PAGE, $CTX, $AUTH;
 
             $rs = $DB->select( K_TBL_TEMPLATES, array('*'), "name='" . $DB->sanitize( $route->masterpage ). "'" );
             if( !count($rs) ){
@@ -798,10 +798,14 @@
             }
             $tpl = $rs[0];
 
+            if( isset($AUTH->user->access_level) && (int)$tpl['access_level'] > (int)$AUTH->user->access_level ){
+                die( "Insufficient privileges" );
+            }
+
             $tpl_id = $tpl['id'];
             $tpl_name = $tpl['name'];
-            $page_id = $route->resolved_values['id'];
-            $nonce = $route->resolved_values['nonce'];
+            $page_id = $route->resolved_values['id'] ?? null;
+            $nonce = $route->resolved_values['nonce'] ?? '';
 
             if( $act == 'list' ){
                 $page_id = null;
@@ -822,6 +826,10 @@
             $PAGE = new KWebpage( $tpl_id, $page_id );
             if( $PAGE->error ){
                 return $FUNCS->raise_error( ROUTE_NOT_FOUND );
+            }
+            $inherited = 0;
+            if( isset($AUTH->user->access_level) && $PAGE->get_access_level($inherited) > (int)$AUTH->user->access_level ){
+                die( "Insufficient privileges" );
             }
             $PAGE->folders->set_sort( 'weight', 'asc' );
             $PAGE->folders->sort( 1 );

@@ -202,6 +202,7 @@
                     elseif( $order=='random' ){ shuffle($data); }
 
                     // loop through the rows..
+                    $html = '';
                     $total_rows = count($data) - $offset;
                     if( $limit < $total_rows ) $total_rows = $limit;
 
@@ -537,29 +538,39 @@
 
             // rearrange posted rows
             //$data = is_array( $post_val ) ? $FUNCS->sanitize_deep( $post_val ) : array();
-            $data = is_array( $post_val ) ? $post_val : array(); // was messing up no_xss_check. Individual fields will do this anyway.
+            $data = is_array( $post_val ) ? $post_val : array(); // Individual fields sanitize according to trust_mode.
+            // No limit on the number of rows unless 'max_rows' has explicitly been set to a positive number.
+            $max_rows = ( isset($this->max_rows) && (int)$this->max_rows > 0 ) ? (int)$this->max_rows : 0;
             if( count($data) ){
                 $sort_field = '_f_'.$this->name.'_sortorder';
-                if( strlen(trim($_POST[$sort_field])) ){
-                    $arr_sort = array_map( "trim", explode( ',', $_POST[$sort_field] ) );
+                if( isset($_POST[$sort_field]) && strlen(trim((string)$_POST[$sort_field])) ){
+                    $arr_sort = array_unique( array_map( "trim", explode( ',', (string)$_POST[$sort_field] ) ) );
                     $tmp = array(); $x = 0;
                     foreach( $arr_sort as $pos ){
                         if( is_numeric($pos) && isset($data[$pos]) ){
                             $tmp[$x++] = $data[$pos];
+                            if( $max_rows && $x >= $max_rows ) break;
                         }
                     }
                     $data = $tmp;
                 }
                 else{
                     $set_explictly = 1; // as direct params of cms:db_persist
+                    if( $max_rows && count($data) > $max_rows ){
+                        $data = array_slice( $data, 0, $max_rows );
+                    }
                 }
             }
 
-            // dynamic params
+            // dynamic params + propagate parent trust_mode to every nested cell
             for( $y=0; $y<count($this->cells); $y++ ){
                 $c = &$this->cells[$y];
                 $c->resolve_dynamic_params();
                 $c->simple_mode = $this->simple_mode;
+                $c->trust_mode = (int)$this->trust_mode;
+                if( $c->trust_mode === 0 ){
+                    $c->no_xss_check = 0;
+                }
                 unset( $c );
             }
 
@@ -576,7 +587,7 @@
                     // hydrate cell with data from database
                     $c = &$this->cells[$y];
                     $c->orig_data = null;
-                    $c->store_data_from_saved( $this->orig_data[$row][$c->name] );
+                    $c->store_data_from_saved( $this->orig_data[$row][$c->name] ?? '' );
                     $c->err_msg = '';
                     $c->k_inactive = 0;
 

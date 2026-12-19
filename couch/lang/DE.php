@@ -113,6 +113,11 @@
     $t['disabled'] = 'Deaktiviert';
     $t['new_password'] = 'Neues Passwort';
     $t['new_password_msg'] = 'Nur wenn Sie Ihr Passwort &auml;ndern m&ouml;chten, ansonsten lassen Sie dieses Feld bitte leer.';
+    $t['new_password_create_msg'] = 'Leer lassen, um dem Benutzer automatisch einen sicheren Link zum Festlegen seines Passworts per E-Mail zu senden.';
+    $t['invite_email_subject'] = 'Ihr Benutzerkonto wurde erstellt';
+    $t['invite_email_msg_0'] = 'Für Sie wurde ein Benutzerkonto auf der folgenden Website erstellt';
+    $t['invite_email_msg_1'] = 'Bitte legen Sie Ihr Passwort über den folgenden einmaligen Link fest:';
+    $t['invite_email_failed'] = 'Die E-Mail zum Festlegen des Passworts konnte nicht gesendet werden. Bitte vergeben Sie stattdessen ein Passwort für diesen Benutzer.';
     $t['repeat_password'] = 'Passwort wiederholen';
     $t['repeat_password_msg'] = 'Geben Sie Ihr neues Passwort erneut ein.';
     $t['user_name_exists'] = 'Benutzername bereits vorhanden';

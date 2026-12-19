@@ -52,6 +52,8 @@
 
         var $tpl_name = '';
         var $clonable = '';
+        var $dummy = '';
+        var $_assoc_page = null;
 
         var $fields = array();
 

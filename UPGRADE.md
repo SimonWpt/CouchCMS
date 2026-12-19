@@ -1,25 +1,72 @@
 Upgrading
 =========
 
-For upgrading from a previous version of CouchCMS to version 2.0:
+Moving a site from upstream CouchCMS (MySQL) to this fork
+---------------------------------------------------------
 
-1. Unzip `couchcms-2.0.zip` to your local system.
-  * Within the `couchcms-2.0` folder thus extracted will be found a folder named `couch`.
-  * From within this `couch` folder:
-    1. Delete the `snippets` and `uploads` folders.
-    2. Delete the `config.example.php` file.
+This fork stores its data in SQLite and requires PHP 8.5, so an existing site is migrated rather than
+upgraded in place. Work on a copy of the site and keep the MySQL database until the result has been checked.
 
-2. Rename the `ckeditor` folder found in your *existing* Couch installation's `includes` folder to `ckeditor_old` (or delete it completely).
+1. Bring the old site to upstream CouchCMS 2.4 first and log in to its admin panel once, so that its
+   database schema is current. Take a backup of the MySQL database and of `couch/uploads/`.
 
-3. Upload the remaining contents of the `couch` folder of step 1 to your existing installation's `couch` folder (or whatever you might have renamed it to).
-  * This way we'll be overwriting all existing Couch core files with the newer version, while preserving anything you might have added to the `snippets` and `uploads` folders.
+2. Set up the new code base as described in INSTALL.md (steps 1 to 3), but do not run the installer.
+   Take over your settings from the old `couch/config.php` by hand: the `K_DB_*` settings no longer
+   exist; `K_SQLITE_PATH` and `K_CONTENT_DIR` are new.
 
-4. If you already have a commercial license for your website, append the following line to your site's `couch/config.php` file:
+3. Copy `couch/uploads/`, `couch/snippets/` (or your custom folders) and your `couch/addons/kfunctions.php`
+   from the old site.
 
-```PHP
-define( 'K_PAID_LICENSE', 1 );
-```
+4. Import the data:
+
+   ```sh
+   COUCH_MYSQL_PASSWORD='...' bin/couch migrate:mysql-to-flatfile \
+       --dsn='mysql:host=localhost;dbname=couch;charset=utf8mb4' --user=couch
+   ```
+
+   Users, templates, pages, folders, comments, relations and settings are copied. Existing password
+   hashes keep working and are upgraded to Argon2id the next time each user logs in.
+
+5. Log in and check the site. Things that need manual attention:
+
+   * **`<cms:php>`** no longer exists. Move such code into `couch/addons/kfunctions.php` and register
+     it as a tag (see INSTALL.md).
+   * **Rich text** is edited with Quill instead of CKEditor. Stored HTML is displayed unchanged, but
+     markup Quill does not know (custom classes, complex tables, embedded scripts) is dropped when such a
+     field is edited and saved again. CKEditor-specific `config.js` customizations and custom toolbars no longer apply.
+   * **File browser**: KCFinder is gone; the built-in media browser uses the same `couch/uploads/` folders.
+   * **Addons** that send their own SQL keep working as long as they use the `$DB` object; the most
+     common MySQL constructs are translated. Direct `mysql_*`/`mysqli_*` calls must be rewritten.
+   * **Date formats** with `%` specifiers and a `locale` (e.g. `locale='german'`) are rendered through
+     the `intl` extension; the output can differ slightly from the old `strftime()` (e.g. abbreviations).
+   * **Pages are framed by the same origin only** (`X-Frame-Options: SAMEORIGIN`,
+     `Content-Security-Policy: frame-ancestors 'self'`). The headers are sent by PHP
+     (`CouchCMS\Security\SecurityHeaders`), not by the web server configuration; a second policy set in
+     the web server can only tighten it. Remove old `X-Frame-Options "DENY"` / `frame-ancestors 'none'`
+     lines from existing Apache/Nginx configurations, otherwise the media browser and the page preview
+     inside the admin panel stay blank.
+   * **Uploads are stored with mode 0644 (folders 0755)** so the web server can serve them. The upload
+     size limit follows `upload_max_filesize` / `post_max_size` from `php.ini`.
+   * **Repeatable regions** are limited to a number of rows only when `max_rows` is set.
+   * **`cms:securefile_link`** returns a signed `couch/download.php` link.
+   * **`cms:pages` and `cms:comments`** list only pages the current visitor's access level may see.
 
 --------------------------------
 
-**IMPORTANT:** If you have chosen as a security measure to rename the `index.php` file to something else, do make sure to delete your existing renamed `index.php` and then rename the new `index.php` to your name of choice.
+**IMPORTANT:** If you have chosen as a security measure to rename the `index.php` file to something else, do make sure to rename the new `couch/index.php` to your name of choice and set `K_ADMIN_PAGE` in `couch/config.php`.
+
+
+Updating an installation of this fork
+-------------------------------------
+
+1. Back up `storage/database/`, `couch/uploads/` and `couch/config.php`.
+2. Replace the code (everything except `couch/config.php`, `couch/uploads/`, `couch/snippets/`,
+   `couch/addons/kfunctions.php`, `storage/` and `content/`) and run `composer install --no-dev --optimize-autoloader`.
+3. Open the admin panel once; pending schema changes are applied automatically.
+4. If `content/` is out of date or was not deployed, run `bin/couch content:rebuild`
+   (add `--force` when running it non-interactively, e.g. from a deploy script).
+5. Web server rules: the repository root now ships a `.htaccess` that denies `vendor/`, `src/`, `tests/`,
+   `bin/`, `storage/`, `content/`, `deploy/`, hidden folders and metadata files. If your site already has
+   a root `.htaccess` (e.g. pretty URLs generated by `gen_htaccess.php`), do not overwrite it: put the new
+   deny rules **above** the existing rewrite rules. Nginx users re-include
+   `deploy/nginx-couchcms.conf.example`.

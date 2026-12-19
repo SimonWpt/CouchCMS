@@ -1,0 +1,89 @@
+# Nginx rules for CouchCMS 3.x
+#
+# Include this file inside the server { } block of the site:
+#
+#     server {
+#         ...
+#         include /path/to/nginx-couchcms.conf;
+#
+#         location ~ \.php$ { ... fastcgi_pass ...; }      # the site's own PHP handling
+#     }
+#
+# HOW THE RULES ARE MATCHED (and why it matters)
+# Among regex locations ("location ~ ...") nginx uses the first one that matches, in the order they
+# appear in the configuration. A generic "location ~ \.php$" placed before a regex rule of this file
+# would therefore win, and PHP inside e.g. the uploads folder would still be executed.
+# The rules below do not depend on any order: they are exact ("=") or prefix locations marked "^~",
+# and for a request matching one of those nginx does not look at the regex locations at all.
+# The single exception (section 4) says so.
+#
+# The paths assume that the site lives at the root of its domain. For a site in a sub-folder,
+# prefix every path accordingly (e.g. "/mysite/vendor/").
+
+# 1. Folders that are not part of the web site ---------------------------------------------------
+location ^~ /vendor/         { deny all; }
+location ^~ /src/            { deny all; }
+location ^~ /tests/          { deny all; }
+location ^~ /bin/            { deny all; }
+location ^~ /storage/        { deny all; }
+location ^~ /content/        { deny all; }
+location ^~ /deploy/         { deny all; }
+location ^~ /couch/cache/    { deny all; }
+location ^~ /couch/snippets/ { deny all; }
+location ^~ /.git/           { deny all; }
+location ^~ /.ddev/          { deny all; }
+
+# 2. Configuration and tool metadata ---------------------------------------------------------------
+location = /couch/config.php         { deny all; }
+location = /couch/config.example.php { deny all; }
+location = /composer.json            { deny all; }
+location = /composer.lock            { deny all; }
+location = /phpunit.xml              { deny all; }
+location = /phpstan.neon             { deny all; }
+location = /rector.php               { deny all; }
+location = /.php-cs-fixer.dist.php   { deny all; }
+location = /.php-cs-fixer.cache      { deny all; }
+location = /.gitignore               { deny all; }
+
+# 3. Uploads: static files only ----------------------------------------------------------------------
+# No request below /couch/uploads/ ever reaches PHP: this block has no fastcgi_pass, and because of
+# "^~" a "location ~ \.php$" elsewhere is not considered for these URLs (this includes tricks like
+# "/couch/uploads/image/x.jpg/y.php").
+location ^~ /couch/uploads/ {
+    add_header X-Content-Type-Options "nosniff" always;
+
+    # not served at all (handed out by couch/download.php only)
+    location ^~ /couch/uploads/attachments/ { deny all; }
+    location ^~ /couch/uploads/file/secure/ { deny all; }
+
+    # script-like files are not handed out either, should one ever end up here
+    location ~* \.(php[^./]*|phtml|pht|phar|cgi|pl|py|sh|shtml|swf)(/|$) { deny all; }
+
+    # SVG/HTML/XML can carry script: served, but sandboxed (an SVG used as an image shows as always,
+    # opened on its own it is displayed without being able to run anything)
+    location ~* \.(svgz?|html?|xhtml|xht|xml|xslt?)$ {
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "sandbox" always;
+    }
+}
+
+# 4. Data files, wherever they are -------------------------------------------------------------------
+# These two are regex locations, so here the order does matter: keep this include above the other
+# regex locations of the site. (Neither pattern ends in ".php", so the usual PHP location does not
+# compete with them.)
+location ~* \.(sqlite|sqlite3|db|dat|env)$ { deny all; }
+location ~ /\.(?!well-known/)             { deny all; }
+
+# 5. Headers -------------------------------------------------------------------------------------------
+# NOTE on framing: X-Frame-Options and Content-Security-Policy "frame-ancestors" are sent by CouchCMS
+# itself with every page it generates (same-origin framing only - see src/Security/SecurityHeaders.php)
+# and are deliberately NOT set here as well. The admin-panel shows its own pages in iframes (tile and
+# relation pickers, popup/inline editing, gallery upload, media browser), and a browser enforces every
+# Content-Security-Policy header it receives: adding a stricter one here ("DENY" / 'none') blocks all of
+# those. If the policy has to be changed, change it in that one place.
+#
+# CouchCMS also sends the two headers below with its own pages; setting them here extends them to
+# static files. (Remember that an "add_header" inside a location replaces those inherited from the
+# server level, which is why the uploads block above repeats the first one.)
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;

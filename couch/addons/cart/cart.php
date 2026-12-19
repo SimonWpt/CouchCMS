@@ -155,7 +155,7 @@
         function get_custom_var ($key ){ // Used by 'cms:pp_custom_var' tag
             $key = trim( $key );
             if( $key ){
-                return $this->custom_vars[$key];
+                return isset( $this->custom_vars[$key] ) ? $this->custom_vars[$key] : '';
             }
         }
 
@@ -169,7 +169,7 @@
         // get cart data from session (sort of an extended constructor)
         function deserialize(){
             if(!session_id()) @session_start();
-            $data = $_SESSION['kcart'];
+            $data = $_SESSION['kcart'] ?? null;
 
             if( is_array($data) && count($data) ){
                 // fill variables
@@ -223,6 +223,12 @@
                 if( $FUNCS->is_error($cur_tpl) || $cur_tpl!=$this->config['tpl_cart']) return;
 
                 $action = (int)$_GET['kcart_action'];
+
+                // CSRF: cart links and forms live on pages that may be served from the page cache to every
+                // visitor, so they cannot carry a per-session token. Verify the request's origin instead.
+                if( !$this->_is_same_site_request() ){
+                    return;
+                }
                 if( $action==PP_ACTION_UPDATE_ITEMS && isset($_POST['checkout']) ){
                     // Account for 'checkout' button implemented as a submit button instead of a link
                     $action = PP_ACTION_CHECKOUT;
@@ -252,17 +258,42 @@
             }
         }
 
+        // Returns false only when the browser states that the request was triggered by another site.
+        function _is_same_site_request(){
+            $fetch_site = strtolower( trim((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')) );
+            if( $fetch_site !== '' ){
+                // 'none' = typed address / bookmark, i.e. initiated by the visitor
+                return in_array( $fetch_site, array('same-origin', 'same-site', 'none'), true );
+            }
+
+            // Browsers without Fetch Metadata: compare the host of Origin (or Referer) with the site's own
+            $own_host = strtolower( (string)parse_url(K_SITE_URL, PHP_URL_HOST) );
+            foreach( array('HTTP_ORIGIN', 'HTTP_REFERER') as $hdr ){
+                $val = trim( (string)($_SERVER[$hdr] ?? '') );
+                if( $val === '' ) continue;
+                if( strtolower($val) === 'null' ) return false; // opaque origin (sandboxed frame, data: URL ..)
+                $host = strtolower( (string)parse_url($val, PHP_URL_HOST) );
+                return ( $host !== '' && $own_host !== '' && $host === $own_host );
+            }
+
+            // No information at all (non-browser client, stripped headers): nothing to base a refusal on
+            return true;
+        }
+
         function add_item(){
-            global $FUNCS, $DB;
+            global $FUNCS, $DB, $AUTH;
 
             if( isset($_POST['pp_id']) && $FUNCS->is_non_zero_natural($_POST['pp_id']) ){
 
                 $item_number = (int)$_POST['pp_id'];
-                $rs = $DB->select( K_TBL_PAGES, array('id', 'template_id'), "id = '".$DB->sanitize( $item_number )."'" );
+                $rs = $DB->select( K_TBL_PAGES, array('id', 'template_id'), "id = '".$item_number."'" );
                 if( count($rs) ){
                     $rec = $rs[0];
                     $pg = new KWebpage( $rec['template_id'], $rec['id'] );
-                    if( !$pg->error ){
+                    $inherited = 0;
+                    $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
+                    $is_published = ($pg->publish_date && $pg->publish_date !== '0000-00-00 00:00:00');
+                    if( !$pg->error && $is_published && $pg->get_access_level($inherited) <= $user_level ){
                         // get all cart related fields from page
                         $arr_pp_fields = array( 'pp_price', 'pp_options', 'pp_requires_shipping' );
                         $arr_custom_fields = array();
@@ -271,11 +302,11 @@
 
                             $fname = $pg->fields[$x]->name;
                             if( in_array($fname, $arr_pp_fields) ){
-                               $$fname = trim( $pg->fields[$x]->get_data() );
+                               $$fname = trim( (string)$pg->fields[$x]->get_data() );
                             }
                             else{ // is it a custom field? Check if prefixed with a 'pp_'
                                 if( substr($fname, 0, 3)=='pp_' ){
-                                    $arr_custom_fields[substr($fname, 3)] = trim( $pg->fields[$x]->get_data() ); // strip off the 'pp_' prefix
+                                    $arr_custom_fields[substr($fname, 3)] = trim( (string)$pg->fields[$x]->get_data() ); // strip off the 'pp_' prefix
                                 }
                             }
                         }
@@ -288,7 +319,7 @@
                         }
 
                         // valid quantity
-                        $quantity = trim( $_POST['qty'] );
+                        $quantity = isset($_POST['qty']) ? trim( (string)$_POST['qty'] ) : '1';
                         if( $this->get_config('allow_decimal_qty') ){
                             if( !is_numeric($quantity) || !preg_match("/^[0-9.]+$/i", $quantity) || !($quantity>0) ){
                                 $all_ok = 0;
@@ -384,7 +415,7 @@
                                        'line_total' => 0,
                                        'skip_line_total' => 0, /* meant to be set by custom routine that calculates line_total itself */
                                        'options' => $arr_display_attrs,
-                                       'requires_shipping' => ( $pp_requires_shipping ) ? 1 : 0,
+                                       'requires_shipping' => ( !empty($pp_requires_shipping) ) ? 1 : 0,
                                     );
 
                                     // HOOK: cart_alter_custom_fields
@@ -593,10 +624,7 @@
             $location = '';
             // redirect specified?
             if( isset($_GET['redirect']) ){
-                $location = $FUNCS->sanitize_url( trim($_GET['redirect']) ); // $_GET already comes urldecoded
-                if( strpos($location, K_SITE_URL)!==0 ){ // we don't allow redirects external to our site
-                    $location = '';
-                }
+                $location = $FUNCS->sanitize_url( trim((string)$_GET['redirect']), '', 1 );
             }
 
             if( !$location ){
@@ -667,6 +695,7 @@
                         $x=0;
                         foreach( $arr_attrs as $attr ){ // Red=0.5
                             $attr = array_map( "trim", explode('=', $attr) );
+                            if( !isset($attr[1]) ) $attr[1] = '';
                             if( $attr[0] && (is_numeric($attr[1]) || !$attr[1]) ){
                                 $option['values'][$x]['attr'] = $attr[0];
                                 $option['values'][$x]['price'] = ($attr[1]) ? round($attr[1], 2) : 0;
@@ -874,6 +903,7 @@
             // Return if only count asked for
             if( $count_only ) return count( $arr_opts );
 
+            $html = '';
             if( count($arr_opts) ){
                 for($y=0; $y<count($arr_opts); $y++){ // create a dropdown for each set of options
                     $opt = $arr_opts[$y];
@@ -989,6 +1019,7 @@
            global $CTX, $FUNCS, $CART;
            $arr_canonical_attrs = array( 'line_id', 'id', 'name', 'title', 'link', 'price', 'quantity', 'line_total', 'options', 'requires_shipping' );
 
+           $html = '';
            $items = $CART->items;
            if( is_array($items) ){
                 foreach( $items as $item ){
@@ -1036,6 +1067,8 @@
             if( !$separator ) $separator = ', ';
             $startcount = is_numeric( $startcount ) ? intval( $startcount ) : 0;
             $count_only = ( $count_only==1 ) ? 1 : 0;
+
+            $html = '';
 
             // get the selected options array object supplied by 'cms:pp_cart_items' tag
             $arr_options = &$CTX->get_object( 'selected_options', 'pp_cart_items' );

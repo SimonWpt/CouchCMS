@@ -24,6 +24,7 @@ class Route
     var $filters;
     var $validators = array();
     var $include_file;
+    var $class;
     var $controller;
     var $action;
     var $access_callback;
@@ -71,8 +72,8 @@ class Route
         $this->generate     = $generate;
         $this->filters      = $filters;
         $this->validators   = (array) $validators;
-        $this->include_file = trim( $include_file );
-        $this->class        = trim( $class );
+        $this->include_file = trim( (string) $include_file );
+        $this->class        = trim( (string) $class );
         $this->action       = $action;
         $this->access_callback          = $access_callback;
         $this->access_callback_params   = $access_callback_params;
@@ -154,7 +155,7 @@ class Route
      * @return string
      *
      */
-    function generate(array $data = null)
+    function generate(?array $data = null)
     {
         global $FUNCS;
 
@@ -250,7 +251,7 @@ class Route
     function isRegexMatch($path)
     {
         $regex = "#^{$this->regex}$#";
-        $match = preg_match($regex, $path, $this->matches);
+        $match = preg_match($regex, (string)$path, $this->matches);
         if (! $match) {
             $this->debug[] = 'Not a regex match.';
         }
@@ -349,10 +350,13 @@ class Route
         if( !$this->validators ){
             return true;
         }
+        $_route = '';
+        $_separator = null;
+        $_val_separator = null;
         extract( $this->validators );
 
         // route validator specified?
-        $_route = trim( $_route );
+        $_route = trim( (string)$_route );
         if( strlen($_route) ){
             if( strpos($_route, '::')!==false ){
                 $arr = explode( '::', $_route );

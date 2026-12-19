@@ -41,13 +41,18 @@
     if ( !defined('K_COUCH_DIR') ) define( 'K_COUCH_DIR', str_replace( '\\', '/', dirname(realpath(__FILE__) ).'/') );
 
     require_once( K_COUCH_DIR.'header.php' );
+    \CouchCMS\Security\SecurityHeaders::emitAdminNoCache();
     header( 'Content-Type: text/html; charset='.K_CHARSET );
 
     $AUTH->check_access( K_ACCESS_LEVEL_ADMIN, 1 );
 
-    if( ($_GET['o'] == 'gallery') ){
+    if( (($_GET['o'] ?? '') == 'gallery') ){
         require( K_COUCH_DIR. 'includes/plupload/upload.php' );
     }
     else{
-        require( K_COUCH_DIR. 'includes/fileuploader/connector.php' );
+        // The only other user of this script was the legacy file-browser that got removed along with
+        // CKEditor/KCFinder (its place has been taken by the media manager - media-browser.php).
+        if( ob_get_level() > 0 ) ob_end_clean();
+        http_response_code( 404 );
+        die( 'Not found' );
     }

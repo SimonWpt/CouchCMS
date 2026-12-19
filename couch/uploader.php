@@ -61,10 +61,7 @@
     header("Pragma: no-cache");
 
     // Settings
-    $targetDir = ini_get("upload_tmp_dir") . DIRECTORY_SEPARATOR . "plupload";
-    if( @is_writable($targetDir)!==TRUE ){ //FIX THIS! Will always fail
-        $targetDir = $Config['UserFilesAbsolutePath'] . 'tmp';
-    }
+    $targetDir = dirname(K_COUCH_DIR) . '/storage/tmp/plupload';
 
     $cleanupTargetDir = true; // Remove old files
     $maxFileAge = 5 * 3600; // Temp file age in seconds
@@ -77,10 +74,13 @@
     // Get parameters
     $chunk = isset($_REQUEST["chunk"]) ? intval($_REQUEST["chunk"]) : 0;
     $chunks = isset($_REQUEST["chunks"]) ? intval($_REQUEST["chunks"]) : 0;
-    $fileName = isset($_REQUEST["name"]) ? $_REQUEST["name"] : '';
+    $fileName = isset($_REQUEST["name"]) ? basename((string)$_REQUEST["name"]) : '';
 
     // Clean the fileName for security reasons
-    $fileName = preg_replace('/[^\w\._-]+/', '_', $fileName);
+    $fileName = preg_replace('/[^\w\._-]+/', '_', $fileName) ?? 'upload.bin';
+    if ($fileName === '' || $fileName === '.' || $fileName === '..') {
+        $fileName = 'upload.bin';
+    }
 
     // Make sure the fileName is unique but only if chunking is disabled
     if ($chunks < 2 && file_exists($targetDir . DIRECTORY_SEPARATOR . $fileName)) {
@@ -99,9 +99,7 @@
 
     // Create target dir
     if (!file_exists($targetDir)){
-        $oldumask = umask(0);
-        @mkdir( $targetDir, 0777 );
-        umask( $oldumask );
+        @mkdir( $targetDir, 0750, true );
     }
 
     // Remove old temp files
@@ -119,6 +117,21 @@
     } else
         die('Failed to open temp directory.');
 
+
+    // No temp file is to outlive a request that fails. Every error path below ends in die() (also within the
+    // included uploader) and PHP does not run 'finally' blocks upon die/exit - a shutdown function, however,
+    // always runs. On success the assembled file has been moved to its destination by then.
+    $k_tmp_state = new stdClass();
+    $k_tmp_state->keep_part = false; // set once a chunk has been stored with more chunks to follow
+    $k_tmp_state->assembled = false; // set once all the chunks have been put together as $filePath
+    register_shutdown_function( static function() use ( $filePath, $k_tmp_state ): void {
+        if( !$k_tmp_state->keep_part && is_file("{$filePath}.part") ){
+            @unlink( "{$filePath}.part" );
+        }
+        if( $k_tmp_state->assembled && is_file($filePath) ){
+            @unlink( $filePath );
+        }
+    });
 
     // Look for the content type header
     if (isset($_SERVER["HTTP_CONTENT_TYPE"]))
@@ -180,6 +193,8 @@
         // Strip the temp .part suffix off
         @rename("{$filePath}.part", $filePath);
 
+        $k_tmp_state->assembled = true;
+
         // Time to move the temp file to the right folder
         $_FILES['NewFile']['name'] = $fileName;
         $_FILES['NewFile']['size'] = @filesize( $filePath );
@@ -215,6 +230,10 @@
             die( $res->err_msg );
         }
 
+    }
+    else{
+        // more chunks to follow - the partial file has to stay
+        $k_tmp_state->keep_part = true;
     }
 
     function create_cloned_page( $tpl_id, $fid, $cid, $rid, $page_title, $img_url ){

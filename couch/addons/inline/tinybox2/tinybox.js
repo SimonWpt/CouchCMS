@@ -156,9 +156,11 @@ TINY.box=function(){
 }();
 
 TINY.checkDirty=function(p){
-	if(window.CKEDITOR && window.CKEDITOR.k_regions){
-		for(var i=0;i<window.CKEDITOR.k_regions.length;i++){
-			if(window.CKEDITOR.k_regions[i].checkDirty()){alert(p);window.CKEDITOR.k_regions[i].focus();return false;}
+	// inline-edit regions register themselves in 'k_inline_editors' (see addons/inline/theme/scripts.php)
+	var r=window.k_inline_editors;
+	if(r && r.length){
+		for(var i=0;i<r.length;i++){
+			if(r[i] && r[i].isDirty && r[i].isDirty()){alert(p);if(r[i].focus){r[i].focus();}return false;}
 		}
 	}
 }

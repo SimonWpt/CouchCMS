@@ -18,13 +18,15 @@
         }
 
         function &get_routes( $masterpage ){
-            if( $masterpage=='' ) return;
-            if( !is_array($this->routes[$masterpage]) ) return array();
+            $empty = array();
+            if( $masterpage=='' ) return $empty;
+            if( !isset($this->routes[$masterpage]) || !is_array($this->routes[$masterpage]) ) return $empty;
 
-            if( !is_array($this->obj_routes[$masterpage]) ){
+            if( !isset($this->obj_routes[$masterpage]) || !is_array($this->obj_routes[$masterpage]) ){
                 $this->obj_routes[$masterpage] = array();
 
                 foreach( $this->routes[$masterpage] as $route ){
+                    $routable = $route['routable'] ?? null;
                     $this->obj_routes[$masterpage][$route['name']] = new Route(
                         $route['name'],
                         $masterpage,
@@ -33,11 +35,11 @@
                         $route['values'],
                         $route['method'],
                         $route['secure'],
-                        ( is_null($route['routable']) ) ? true : $route['routable'],
-                        $route['is_match'],
-                        $route['generate'],
-                        $route['filters'],
-                        $route['validators']
+                        ( is_null($routable) ) ? true : $routable,
+                        $route['is_match'] ?? '',
+                        $route['generate'] ?? null,
+                        $route['filters'] ?? null,
+                        $route['validators'] ?? null
                     );
                 }
             }
@@ -167,7 +169,7 @@
             $debug = ( $debug==1 ) ? 1 : 0;
             $is_404 = ( $is_404==1 ) ? 1 : 0;
 
-            if( $path=='' ){ $path = $_GET['q']; }
+            if( $path=='' ){ $path = (string)($_GET['q'] ?? ''); }
             if( $masterpage=='' ){ $masterpage = $PAGE->tpl_name; }
 
             $routes = &$this->get_routes( $masterpage );
@@ -286,7 +288,7 @@
                                         <cms:embed '$filter' $args />
                                     </cms:capture>
 
-                                    <cms:php>global \$CTX; \$CTX->set( 'rs', trim(\$CTX->get('rs')) ); </cms:php>
+                                    <cms:set rs=\"<cms:trim><cms:show rs /></cms:trim>\" />
 
                                     <cms:if rs >
                                         <cms:abort rs '$is_404' />
@@ -345,7 +347,7 @@
 
             // get route object
             $routes = &$this->get_routes( $masterpage );
-            $route = $routes[$name];
+            $route = isset( $routes[$name] ) ? $routes[$name] : null;
             if( !$route ){ return '#'; }
 
             $values = array();
@@ -402,7 +404,7 @@
                 $routes = (array)$CTX->get_object( '_tpl_routes', '__ROOT__' );
 
                 // routes modified?
-                $orig_routes = (array)$this->routes[$PAGE->tpl_name];
+                $orig_routes = isset( $this->routes[$PAGE->tpl_name] ) ? (array)$this->routes[$PAGE->tpl_name] : array();
                 if( $routes != $orig_routes ){
                     if( count($routes) ){
                         $this->routes[$PAGE->tpl_name]= $routes;

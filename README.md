@@ -6,6 +6,18 @@ Take any HTML/CSS template and make it CMS enabled in minutes. Just drop in a fe
 
 ![CouchCMS](https://www.couchcms.com/img/intro-bg.png "CouchCMS")
 
+#### About this fork
+This repository is a modernized fork of CouchCMS 2.4. Templates and tags work as before, but the platform underneath has changed:
+
+* **PHP 8.5** is required (with the `pdo_sqlite`, `intl`, `mbstring`, `gd`, `exif`, `fileinfo`, `sodium`, `openssl` and `curl` extensions). Dependencies are installed with Composer.
+* **SQLite instead of MySQL.** All data lives in a single SQLite database (`storage/database/couch.sqlite`, WAL mode). The legacy code still speaks its MySQL dialect; a compatibility layer translates it. A readable copy of every page is additionally written to `content/` for `cms:aggregate` and static export. The database is the source of truth; `content/` can always be regenerated from it.
+* **Quill replaces CKEditor**, and a built-in media browser replaces KCFinder.
+* **Security hardening**: Argon2id password hashes (old hashes are upgraded on login), revocable sessions, CSRF tokens on login and admin actions, HTML sanitizing of rich text, confined file paths, security headers, a locked-down web installer.
+* **`<cms:php>` has been removed.** Custom PHP belongs in `couch/addons/kfunctions.php`, exposed as a tag with `$FUNCS->register_tag()`.
+* A command line tool, `bin/couch`, covers installation, migration from MySQL, user creation, snapshots and static export.
+
+See [INSTALL.md](INSTALL.md) for a fresh installation and [UPGRADE.md](UPGRADE.md) for moving an existing MySQL-based site. The documentation linked below describes upstream CouchCMS; where it mentions MySQL, CKEditor or KCFinder, the files in this repository take precedence.
+
 #### Salient Features
 * **Editable Regions**: Simply by surrounding areas in your HTML code by some special tags you can make them editable by your clients.
 * **Cloned Pages**: Create cloned pages out of any plain HTML/CSS template. Easily create blogs, portfolios, galleries, events etc. using these.

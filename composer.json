@@ -1,0 +1,53 @@
+{
+    "name": "couchcms/couchcms",
+    "description": "CouchCMS modernized for PHP 8.5 with Hybrid Filesystem/SQLite storage and hardened security",
+    "type": "project",
+    "license": "CPAL-1.0",
+    "require": {
+        "php": "^8.5",
+        "ext-curl": "*",
+        "ext-exif": "*",
+        "ext-fileinfo": "*",
+        "ext-gd": "*",
+        "ext-intl": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "ext-pdo": "*",
+        "ext-pdo_sqlite": "*",
+        "ext-sodium": "*",
+        "ezyang/htmlpurifier": "^4.18",
+        "monolog/monolog": "^3.8",
+        "phpmailer/phpmailer": "^7.4",
+        "psr/container": "^2.0",
+        "psr/log": "^3.0",
+        "symfony/console": "^7.2"
+    },
+    "require-dev": {
+        "friendsofphp/php-cs-fixer": "^3.65",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^12.0",
+        "rector/rector": "^2.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "CouchCMS\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "CouchCMS\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "optimize-autoloader": true
+    },
+    "scripts": {
+        "test": "phpunit --testdox",
+        "phpstan": "phpstan analyse --memory-limit=1G",
+        "cs:check": "php-cs-fixer fix --dry-run --diff",
+        "cs:fix": "php-cs-fixer fix",
+        "rector:dry": "rector process --dry-run"
+    }
+}

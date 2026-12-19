@@ -5,7 +5,7 @@
 </cms:capture>
 
 <cms:if "<cms:not_empty my_advanced_settings />">
-    <cms:php>global $CTX; $CTX->set('k_show_advanced_settings', '1', 'global');</cms:php>
+    <cms:admin_mark_advanced_settings />
 
     <div id="settings-panel">
         <button class="btn icon-collapse tt-collapse" id="settings-panel-toggle" data-title="<cms:localize 'advanced_settings' />" type="button"><cms:show_icon 'cog' /><span class="collapse-title"><cms:localize 'advanced_settings' /></span></button>

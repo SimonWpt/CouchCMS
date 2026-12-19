@@ -75,18 +75,40 @@
                 if( array_key_exists( $f->name, $this->arr_fields ) || ($expand_list && !$this->is_inline && !$f->system) ){
                     if( $this->is_inline ){
                         // can have only one field .. complete all processing here
-                        $f->store_posted_changes( $_POST['data'] );
+
+                        // The edited content is expected in 'data'. Never save anything if it is missing
+                        // (storing a missing value would wipe out the field).
+                        if( ($_SERVER['REQUEST_METHOD'] ?? '')!=='POST' || !isset($_POST['data']) || !is_string($_POST['data']) ){
+                            $this->_inline_response( 'No data submitted', 400 );
+                        }
+
+                        $data = $_POST['data'];
+                        if( $f->k_type=='text' ){
+                            $data = $this->_unwrap_paragraphs( $data ); // single-line plain field: no block markup
+                        }
+
+                        $f->store_posted_changes( $data );
                         $errors = $PAGE->save();
                         if( !$errors ){
                             $this->invalidate_cache( $PAGE );
-                            $html = $f->get_data( 1 );
+                            $this->_inline_response( (string)$f->get_data( 1 ) );
                         }
                         else{
-                            $html = '<font color="red"><i>('.$f->err_msg.')</i></font>';
+                            // find something meaningful to report
+                            $err_msg = trim( (string)$f->err_msg );
+                            if( $err_msg==='' ){
+                                for( $y=0; $y<count($PAGE->fields); $y++ ){
+                                    if( trim((string)$PAGE->fields[$y]->err_msg)!=='' ){
+                                        $err_msg = $PAGE->fields[$y]->name . ': ' . trim( (string)$PAGE->fields[$y]->err_msg );
+                                        break;
+                                    }
+                                }
+                            }
+                            if( $err_msg==='' ){ $err_msg = 'Could not be saved'; }
+
+                            // The status code tells the script that nothing was saved (HTTP 422: content could not be processed)
+                            $this->_inline_response( '<font color="red"><i>('.$FUNCS->escape_HTML( strip_tags($err_msg) ).')</i></font>', 422 );
                         }
-                        ob_end_clean();
-                        echo $html;
-                        exit;
                     }
                     else{
                         $this->arr_fields[$f->name]=&$f;
@@ -128,6 +150,35 @@
             }
 
             return;
+        }
+
+        // Outputs the response to an inline (ajax) save and ends the request.
+        // Success: status 200 with the saved content of the field. Failure: an error status with a message.
+        function _inline_response( $html, $status=200 ){
+            while( ob_get_level() > 0 ){ ob_end_clean(); }
+            if( !headers_sent() ){
+                http_response_code( $status );
+                header( 'Content-Type: text/html; charset=' . K_CHARSET );
+                header( 'Cache-Control: no-store' );
+            }
+            echo $html;
+            exit;
+        }
+
+        // Rich editors wrap everything in paragraphs ("<p>One</p><p>Two</p>").
+        // For plain single-line fields that is turned into "One<br>Two".
+        function _unwrap_paragraphs( $html ){
+            $html = trim( (string)$html );
+            if( stripos($html, '<p')===false ) return $html;
+
+            $res = preg_replace( '#</p>\s*<p\b[^>]*>#i', '<br>', $html );
+            if( is_string($res) ){ $res = preg_replace( '#</?p\b[^>]*>#i', '', $res ); }
+            if( !is_string($res) ) return $html;
+
+            $res = trim( $res );
+            if( preg_match('#^(?:<br\s*/?>\s*)*$#i', $res) ){ $res = ''; } // nothing but line-breaks
+
+            return $res;
         }
 
         function invalidate_cache( $pg ){

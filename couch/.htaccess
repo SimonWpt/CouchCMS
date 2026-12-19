@@ -1,1 +1,27 @@
 Options -Indexes
+
+<FilesMatch "^(config\.php|config\.example\.php|.*\.dat|.*\.sqlite|.*\.db)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# NOTE on framing (X-Frame-Options / Content-Security-Policy "frame-ancestors"):
+# Those two headers are sent by CouchCMS itself with every page it generates (same-origin framing
+# only - see src/Security/SecurityHeaders.php) and are deliberately NOT set here as well.
+# The admin-panel shows its own pages in iframes (tile and relation pickers, popup/inline editing,
+# gallery upload, media browser), and a browser enforces every Content-Security-Policy header it
+# receives: a second, stricter policy added by the web-server would block all of those.
+# If the policy has to be changed, change it in that one place.
+<IfModule mod_headers.c>
+    # Exactly one copy of each header, whether the response comes from PHP (which sends the same
+    # values) or is a static file.
+    Header onsuccess unset X-Content-Type-Options
+    Header always set X-Content-Type-Options "nosniff"
+    Header onsuccess unset Referrer-Policy
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

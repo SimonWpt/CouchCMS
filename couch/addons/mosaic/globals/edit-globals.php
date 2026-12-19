@@ -65,7 +65,15 @@
 
         // route filters
         static function resolve_page( $route, $act ){
-            global $FUNCS, $DB, $PAGE, $CTX;
+            global $FUNCS, $DB, $PAGE, $CTX, $AUTH;
+
+            $rs_parent = $DB->select( K_TBL_TEMPLATES, array('*'), "name='" . $DB->sanitize( $route->masterpage ). "'" );
+            if( !count($rs_parent) ){
+                return $FUNCS->raise_error( ROUTE_NOT_FOUND );
+            }
+            if( isset($AUTH->user->access_level) && (int)$rs_parent[0]['access_level'] > (int)$AUTH->user->access_level ){
+                die( "Insufficient privileges" );
+            }
 
             $global_tpl_name = KGlobals::_get_filename( $route->masterpage );
             $rs = $DB->select( K_TBL_TEMPLATES, array('*'), "name='" . $DB->sanitize( $global_tpl_name ). "'" );
@@ -78,8 +86,7 @@
             $nonce = $route->resolved_values['nonce'];
             $FUNCS->validate_nonce( 'edit_globals_' . $global_tpl_name, $nonce );
 
-            $rs = $DB->select( K_TBL_TEMPLATES, array('*'), "name='" . $DB->sanitize( $route->masterpage ). "'" );
-            $route->resolved_values['parent_title'] = $rs[0]['title'] ? $rs[0]['title'] : $rs[0]['name'];
+            $route->resolved_values['parent_title'] = $rs_parent[0]['title'] ? $rs_parent[0]['title'] : $rs_parent[0]['name'];
 
             // set page object
             $PAGE = new KWebpage( $tpl_id );

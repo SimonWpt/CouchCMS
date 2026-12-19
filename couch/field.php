@@ -36,7 +36,6 @@
     */
 
     if ( !defined('K_COUCH_DIR') ) die(); // cannot be loaded directly
-    if( !defined('K_USE_KC_FINDER') ) define( 'K_USE_KC_FINDER', 0 );
 
     class KField{
         var $id;
@@ -102,6 +101,13 @@
         var $orig_data = null;
         var $module = null;
         var $k_inactive = 0;
+        var $deleted = 0;
+        var $_html = '';
+        var $schema_info = null;
+        var $schema = '';
+        var $col_width = '';
+        var $input_width = '';
+        var $page_id = null;
 
         var $no_render = 0;
 
@@ -187,7 +193,7 @@
         }
 
         public function __toString(){
-            return get_class();
+            return get_class( $this );
         }
 
         // Invoked only while editing a page where all parameters of a field (instead of just the usual data) are needed.
@@ -213,9 +219,9 @@
                         else{
                             $base_snippets_dir = K_COUCH_DIR . 'snippets/';
                         }
-                        $filepath = $base_snippets_dir . ltrim( trim($this->$dyn_param), '/\\' );
+                        $filepath = (new \CouchCMS\Security\PathGuard())->confine( $base_snippets_dir, (string)$this->$dyn_param, true );
 
-                        if( file_exists($filepath) ){
+                        if( $filepath !== null ){
                             $html = @file_get_contents($filepath);
                             if( strlen($html) ){
                                 $parser = new KParser( $html );
@@ -250,7 +256,7 @@
             // v1.4 - added sanity check for checkbox, radio and dropdown types
             // to allow only submitted values that are a subset of the available options
             if( $this->k_type=='dropdown' || $this->k_type=='radio' || $this->k_type=='checkbox' ){
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
                 if( $post_val!='' ){
                     $separator = ( $this->k_separator ) ? $this->k_separator : '|';
                     $val_separator = ( $this->val_separator ) ? $this->val_separator : '=';
@@ -307,14 +313,30 @@
                 }
             }
 
-            // strip off domain info from uploads
+            // strip off domain info from uploads and reject relative paths that try to escape the upload folder
+            // (only real traversal attempts are rejected: the file, its folder or even the upload folder
+            // itself need not exist, and the path may still be percent-encoded the way it appeared in the URL).
             if( $this->k_type=='image' || $this->k_type=='file' ){
                 $domain_prefix = $Config['k_append_url'] . $Config['UserFilesPath'] . $this->k_type . '/';
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
+                $guard = new \CouchCMS\Security\PathGuard();
+                $upload_base = $Config['UserFilesAbsolutePath'] . $this->k_type;
                 if( strpos($post_val, $domain_prefix)===0 ){
-                    $post_val = substr( $post_val, strlen($domain_prefix) );
-                    $post_val = ( $post_val ) ? ':' . $post_val : ':'; // add marker
+                    $rel = substr( $post_val, strlen($domain_prefix) );
+                    if( $rel !== '' && !$guard->isContained($upload_base, $rel) ){
+                        $post_val = '';
+                    }
+                    else{
+                        $post_val = ( $rel !== '' ) ? ':' . $rel : ':';
+                    }
                     if( is_null($this->orig_data) ) $this->orig_data = $this->data;
+                }
+                elseif( str_starts_with($post_val, ':') ){
+                    $rel = substr( $post_val, 1 );
+                    if( $rel !== '' && !$guard->isContained($upload_base, $rel) ){
+                        $post_val = '';
+                    }
+                    if( is_null($this->orig_data) ) $this->orig_data = $this->get_data();
                 }
                 else{
                     if( is_null($this->orig_data) ) $this->orig_data = $this->get_data();
@@ -325,19 +347,19 @@
             }
 
             if( $this->trust_mode==0 && in_array($this->k_type, array('text', 'textarea', 'richtext')) ){
-                // if value submitted from front-end form, input is untrusted and so only a limited subset of HTML tags will be allowed
+                // Untrusted front-end input: sanitize HTML via HTMLPurifier (richtext) or strip all tags
                 if( $this->k_type=='richtext' ){
-                    $allowed_tags = '<a><br><strong><b><em><i><u><blockquote><pre><code><ul><ol><li><del><strike><div><p><h1><h2><h3><h4><h5><h6>';
-                    $this->data = trim( $FUNCS->cleanXSS(strip_tags($post_val, $allowed_tags), 2) );
+                    $cacheDir = defined('K_CACHE_DIR') ? K_CACHE_DIR . 'htmlpurifier' : null;
+                    $this->data = trim( (new \CouchCMS\Security\HtmlSanitizer($cacheDir))->sanitize((string)$post_val) );
                 }
                 else{
-                    $this->data = trim( $FUNCS->cleanXSS(strip_tags($post_val)) );
+                    $this->data = trim( $FUNCS->cleanXSS(strip_tags((string)$post_val)) );
                 }
             }
             else{
                 $this->data = ($this->k_type=='textarea' && $this->no_xss_check) ? $post_val : $FUNCS->cleanXSS( $post_val );
             }
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         // Meant to be overridden by custom fields to store raw data picked from database into the field object.
@@ -360,24 +382,26 @@
 
             if( $this->k_type=='message' ){ return $this->default_data; }
 
-            if( !$this->data ){
+            $raw_data = $this->data ?? '';
+            if( !$raw_data ){
                 // make sure it is not numeric 0
-                $data = ( is_numeric($this->data) ) ? (string)$this->data : $this->default_data;
+                $data = ( is_numeric($raw_data) ) ? (string)$raw_data : ($this->default_data ?? '');
             }
             else{
-                $data = $this->data;
+                $data = $raw_data;
             }
 
             if( $this->search_type!='text' ){
-                $pos = strpos( $data, ".00");
+                $dataStr = (string)$data;
+                $pos = strpos( $dataStr, ".00");
                 if( $pos!==false ){
-                    $data = substr( $data, 0, $pos );
+                    $data = substr( $dataStr, 0, $pos );
                 }
             }
             else{
                 // add domain info to uploaded items
                 if( $this->k_type=='image' || $this->k_type=='thumbnail' || $this->k_type=='file' ){
-                    if( $data[0]==':' ){ // if marker
+                    if( is_string($data) && isset($data[0]) && $data[0]==':' ){ // if marker
                         $data = substr( $data, 1 );
                         $folder = ( $this->k_type=='thumbnail' ) ? 'image' : $this->k_type;
                         $domain_prefix = $Config['k_append_url'] . $Config['UserFilesPath'] . $folder . '/';
@@ -403,9 +427,10 @@
             global $FUNCS;
 
             if( $this->deleted || $this->k_inactive ) return true; // skip deleted fields
-            if( $this->page->tpl_nested_pages && !$this->system && $this->page->_fields['k_is_pointer']->get_data() ) return true; // skip custom fields if this nested page is a pointer_page
+            if( !empty($this->page->tpl_nested_pages) && !$this->system && $this->page->_fields['k_is_pointer']->get_data() ) return true; // skip custom fields if this nested page is a pointer_page
 
             $this->err_msg = '';
+            $check_failed = false;
             $separator = ( $this->k_separator ) ? $this->k_separator : '|';
             $val_separator = ( $this->val_separator ) ? $this->val_separator : '=';
 
@@ -418,13 +443,13 @@
                 foreach( $arr_msgs as $msg ){
                     $arr_msgs_parts = explode( $val_separator, $msg );
                     $arr_msgs_parts = array_map( "trim", $arr_msgs_parts );
-                    $msgs[$arr_msgs_parts[0]] = $arr_msgs_parts[1];
+                    $msgs[$arr_msgs_parts[0]] = $arr_msgs_parts[1] ?? '';
                 }
             }
 
             // check if a required field
             if( $FUNCS->is_core_type($this->k_type) ){
-                $data = trim( $this->get_data() );
+                $data = trim( (string)$this->get_data() );
                 if( $this->required ){
                     switch( $this->k_type ){
                         case 'text':
@@ -482,14 +507,14 @@
             if( $this->validator || ($this->search_type!='text') ){
                 $int_validators = array( 'integer', 'natural', 'non_zero_natural' );
                 $decimal_validators = array( 'numeric', 'non_negative_numeric', 'non_zero_numeric' );
-                if( $this->search_type!='text' ) $validation_required = 1;
+                $validation_required = ( $this->search_type!='text' ) ? 1 : 0;
 
                 $arr_validators = array();
                 if( $this->validator ){
                     $arr_validator_elems = array_map( "trim", explode( $separator, $this->validator ) );
                     foreach( $arr_validator_elems as $validator_elem ){
                         $args = array_map( "trim", explode( $val_separator, $validator_elem ) );
-                        $arr_validators[$args[0]] = $args[1];
+                        $arr_validators[$args[0]] = $args[1] ?? '';
 
                         // lookout if user has already defined a proper validator for 'integer' and 'decimal' search types.
                         if( $this->search_type=='integer' ){
@@ -606,278 +631,174 @@
             $val_separator = ( $f->val_separator ) ? $f->val_separator : '=';
             $rtl = ( $f->rtl ) ? 'dir="RTL"' : '';
 
-            if( !$f->page->CKEditor ){
-                require_once( K_COUCH_DIR.'includes/ckeditor/ckeditor.php' );
+            // The admin-panel collects scripts and markup and emits them from its theme. Elsewhere
+            // (e.g. a DataBound form on the front-end) nothing does that, so there everything the
+            // editor needs is output inline along with the field (the shared part only once per page).
+            $in_admin = defined( 'K_ADMIN' );
 
-                $f->page->CKEditor = new CKEditor();
-                $f->page->CKEditor->returnOutput = true;
-                $f->page->CKEditor->basePath = K_ADMIN_URL . 'includes/ckeditor/';
-
-                if( $f->trust_mode ){
-                    if( K_USE_KC_FINDER ){
-                        $f->page->CKEditor->config['filebrowserBrowseUrl'] = K_ADMIN_URL . 'includes/kcfinder/browse.php?nonce='.$FUNCS->create_nonce( 'kc_finder' ).'&type=file';
-                        $f->page->CKEditor->config['filebrowserImageBrowseUrl'] = K_ADMIN_URL . 'includes/kcfinder/browse.php?nonce='.$FUNCS->create_nonce( 'kc_finder' ).'&type=image';
-                        $f->page->CKEditor->config['filebrowserFlashBrowseUrl'] = K_ADMIN_URL . 'includes/kcfinder/browse.php?nonce='.$FUNCS->create_nonce( 'kc_finder' ).'&type=flash';
-                        $f->page->CKEditor->config['filebrowserWindowWidth'] = '670';
-                    }
-                    else{
-                        $f->page->CKEditor->config['filebrowserBrowseUrl'] = K_ADMIN_URL . 'includes/fileuploader/browser/browser.html';
-                        $f->page->CKEditor->config['filebrowserImageBrowseUrl'] = K_ADMIN_URL . 'includes/fileuploader/browser/browser.html?Type=Image';
-                        $f->page->CKEditor->config['filebrowserFlashBrowseUrl'] = K_ADMIN_URL . 'includes/fileuploader/browser/browser.html?Type=Flash';
-                        $f->page->CKEditor->config['filebrowserWindowWidth'] = '600';
-                    }
+            static $quillLoaded = false;
+            if( !$quillLoaded ){
+                $quillLoaded = true;
+                $quillAssets = KField::_quill_assets_html();
+                if( $in_admin ){
+                    $FUNCS->add_html( $quillAssets );
                 }
-                $f->page->CKEditor->config['width'] = '100%';
-                $f->page->CKEditor->config['height'] = 240;
-
-            }
-            $f->page->CKEditor->textareaAttributes = array("style" => "visibility:hidden", "class" => "ckeditorx", "id" => $input_id, "cols" => 80, "rows" => 15);
-
-            //$config['baseHref'] = K_SITE_URL;
-            // RTL
-            if( $rtl ) $config['contentsLangDirection'] = 'rtl';
-
-            // body class and body id
-            if( $f->body_class ) $config['bodyClass'] = $f->body_class;
-            if( $f->body_id ) $config['bodyId'] = $f->body_id;
-
-            // height
-            if( $f->height && $f->height > 0 ){
-                $config['height'] = $f->height .'px';
-            }
-
-            // width
-            if( $f->width && $f->width > 0 ){
-                $config['width'] = $f->width .'px';
-            }
-
-            // content css
-            // Multiple css files can be loaded and non-local files are supported too.
-            $arr_css[] = $f->page->CKEditor->basePath . 'contents.css';
-            if( $f->css ){
-                $arr_custom_css = array_map( "trim", explode( $separator, $f->css ) );
-                foreach( $arr_custom_css as $css ){
-                    if( strpos($css, '://')===false ){
-                        $css = K_SITE_URL . (( $css[0]=='/' ) ? substr($css, 1) : $css);
-                    }
-                    $arr_css[] = $css;
+                else{
+                    $html .= $quillAssets . "\n";
+                    $html .= '<script>' . KField::_quill_helper_js() . '</script>' . "\n";
                 }
             }
-            $config['contentsCss'] = $arr_css;
 
-            // custom styles dropdown
-            // Only a single file can be added. Non local file supported.
-            if( $f->custom_styles ){
-                list( $custom_style_name, $custom_style_file ) = array_map( "trim", explode( $val_separator, $f->custom_styles ) );
-                if( strpos($custom_style_file, '://')===false ){
-                    $custom_style_file = K_SITE_URL . (( $custom_style_file[0]=='/' ) ? substr($custom_style_file, 1) : $custom_style_file);
-                }
-                $config['stylesCombo_stylesSet'] = $custom_style_name . ':' . $custom_style_file;
+            $browseUrl = '';
+            if( $f->trust_mode ){
+                $browseUrl = K_ADMIN_URL . 'media-browser.php?' . http_build_query( array(
+                    'type'  => 'image',
+                    'mode'  => 'quill',
+                    'nonce' => $FUNCS->create_nonce( 'media_manager' ),
+                ) );
             }
 
-            // rendered within repeatable region?
-            $repeatable = 0;
-            if( $dynamic_insertion || $dynamic_insertion===false ){
-                // NOTE: With v2.0, for regions *within* repeatable-regions, when the need arose to differentiate between regions that already exist (from previous saves)
-                // and those being added on-the-fly by clicking 'new', to preserve backward compatibility the $dynamic_insertion is set to boolean 'false' for
-                // existing regions (and '1', as previously, for dynamically added).
-
-                $repeatable = 1;
-            }
-
-            // toolbars
-            $toolbar = $f->toolbar; // basic, medium, full.
+            $repeatable = ( $dynamic_insertion || $dynamic_insertion===false ) ? 1 : 0;
+            $toolbar = $f->toolbar;
             if( $repeatable && $toolbar=='' ) $toolbar = 'basic';
 
+            // NOTE: The default toolbars offer no indent/outdent buttons: Quill can express the indentation of a
+            // paragraph only through a class ("ql-indent-1") that has no effect without Quill's own stylesheet,
+            // i.e. on the public site. Lists can still be nested using the Tab key (that yields real nested lists).
             if( $toolbar == 'full' ){
-                $config['toolbar'] = array(
-                    array( 'Bold', 'Italic', 'Underline', 'Strike', '-', 'Subscript', 'Superscript'),
-                    array( 'JustifyLeft', 'JustifyCenter', 'JustifyRight', 'JustifyBlock' ),
-                    array( 'NumberedList', 'BulletedList', '-', 'Outdent', 'Indent', 'Blockquote' ),
-                    array( 'Undo', 'Redo', 'RemoveFormat' ),
-                    '/',
-                    array( 'Cut', 'Copy', 'Paste', 'PasteText', 'PasteFromWord' ),
-                    array( 'Image', 'Flash', 'Table', 'HorizontalRule', 'Smiley', 'SpecialChar', 'PageBreak' ),
-                    array( 'Link', 'Unlink', 'Anchor' ),
-                    '/',
-                    array( 'Styles', 'Format', 'Font', 'FontSize' ),
-                    array( 'TextColor', 'BGColor' ),
-                    array( 'ShowBlocks', 'Preview', 'Maximize', '-', 'Source'  )
+                $toolbarGroups = array(
+                    array( array('header' => array(1, 2, 3, 4, false)) ),
+                    array( 'bold', 'italic', 'underline', 'strike' ),
+                    array( array('color' => array()), array('background' => array()) ),
+                    array( array('script' => 'sub'), array('script' => 'super') ),
+                    array( 'blockquote', 'code-block' ),
+                    array( array('list' => 'ordered'), array('list' => 'bullet') ),
+                    array( array('align' => array()) ),
+                    $f->trust_mode ? array( 'link', 'image' ) : array( 'link' ),
+                    array( 'clean' ),
                 );
             }
             elseif( $toolbar == 'basic' ){
-                $config['toolbar'] = array(
-                    array( 'Bold', 'Italic', 'Underline', 'Strike' ),
-                    array( 'Format' ),
-                    array( 'NumberedList', 'BulletedList', 'Blockquote', 'Link', 'Unlink' ),
-                    array( 'Undo', 'Redo', 'RemoveFormat' ),
-                    array( 'Preview', 'Maximize', '-', 'Source'  )
+                $toolbarGroups = array(
+                    array( array('header' => array(2, 3, false)) ),
+                    array( 'bold', 'italic', 'underline', 'strike' ),
+                    array( array('list' => 'ordered'), array('list' => 'bullet'), 'blockquote', 'link' ),
+                    array( 'clean' ),
                 );
             }
             elseif( $toolbar == 'custom' ){
+                $toolbarMap = array(
+                    'bold' => 'bold', 'italic' => 'italic', 'underline' => 'underline', 'strike' => 'strike',
+                    'subscript' => array('script' => 'sub'), 'superscript' => array('script' => 'super'),
+                    'numberedlist' => array('list' => 'ordered'), 'bulletedlist' => array('list' => 'bullet'),
+                    'outdent' => array('indent' => '-1'), 'indent' => array('indent' => '+1'),
+                    'justifyleft' => array('align' => ''), 'justifycenter' => array('align' => 'center'),
+                    'justifyright' => array('align' => 'right'), 'justifyblock' => array('align' => 'justify'),
+                    'textcolor' => array('color' => array()), 'bgcolor' => array('background' => array()),
+                    'blockquote' => 'blockquote', 'removeformat' => 'clean',
+                    'link' => 'link', 'image' => 'image', 'format' => array('header' => array(1, 2, 3, 4, false)),
+                );
+                $toolbarGroups = array();
                 $str_toolbar = $f->custom_toolbar;
                 if( $str_toolbar ){
                     $arr_toolbars = array_map( "trim", explode( $separator, $str_toolbar ) );
-                    foreach( $arr_toolbars as $toolbar ){
-                        $arr_buttons = array_map( "trim", explode( ',', $toolbar ) );
-                        if( count($arr_buttons)==1 && $arr_buttons[0]=='' ){
-                            $arr_tb_buttons[] = '/';
-                        }
-                        else{
-                            $arr_tmp = array();
-                            foreach( $arr_buttons as $btn ){
-                                if( array_key_exists( strtolower($btn), $f->available_buttons ) ){
-                                    $arr_tmp[] = $f->available_buttons[strtolower($btn)];
-                                }
-                                // Check if a custom button specified (starts with a #)
-                                elseif( substr($btn, 0, 1)=='#' ){
-                                    $arr_tmp[] = substr( $btn, 1 );
-                                }
+                    foreach( $arr_toolbars as $tb ){
+                        $arr_buttons = array_map( "trim", explode( ',', $tb ) );
+                        $group = array();
+                        foreach( $arr_buttons as $btn ){
+                            $key = strtolower( $btn );
+                            if( $key === 'image' && !$f->trust_mode ) continue;
+                            if( isset($toolbarMap[$key]) ){
+                                $group[] = $toolbarMap[$key];
                             }
-                            if( count($arr_tmp) ) $arr_tb_buttons[] = $arr_tmp;
                         }
+                        if( count($group) ) $toolbarGroups[] = $group;
                     }
-                    if( count($arr_tb_buttons) ) $config['toolbar'] = $arr_tb_buttons;
+                }
+                if( !count($toolbarGroups) ){
+                    $toolbarGroups = array( array('bold', 'italic', 'underline'), array('link'), array('clean') );
                 }
             }
-            else{ //medium (defult)
-                $config['toolbar'] = array(
-                    array( 'Bold', 'Italic', 'Underline', 'Strike', '-', 'Subscript', 'Superscript'),
-                    array( 'Format' ),
-                    array( 'JustifyLeft', 'JustifyCenter', 'JustifyRight', 'JustifyBlock' ),
-                    array( 'NumberedList', 'BulletedList', '-', 'Outdent', 'Indent', 'Blockquote' ),
-                    array( 'Undo', 'Redo', 'RemoveFormat' ),
-                    '/',
-                    array( 'Cut', 'Copy', 'Paste', 'PasteText', 'PasteFromWord' ),
-                    array( 'Image', 'Flash', 'Table', 'HorizontalRule', 'Smiley', 'SpecialChar', 'PageBreak' ),
-                    array( 'Link', 'Unlink', 'Anchor' ),
-                    array( 'ShowBlocks', 'Preview', 'Maximize', '-', 'Source'  )
+            else{ // medium (default)
+                $toolbarGroups = array(
+                    array( array('header' => array(1, 2, 3, false)) ),
+                    array( 'bold', 'italic', 'underline', 'strike' ),
+                    array( array('list' => 'ordered'), array('list' => 'bullet'), 'blockquote' ),
+                    array( array('align' => array()) ),
+                    $f->trust_mode ? array( 'link', 'image' ) : array( 'link' ),
+                    array( 'clean' ),
                 );
             }
 
-            // HOOK: ckeditor_alter_config
-            $FUNCS->dispatch_event( 'ckeditor_alter_config', array(&$config, $f, $input_name, $input_id, $dynamic_insertion) );
+            $heightPx = ( $f->height && $f->height > 0 ) ? (int)$f->height : 240;
+            $widthCss = ( $f->width && $f->width > 0 ) ? ((int)$f->width . 'px') : '100%';
 
-            if( $repeatable ){
-                ob_start();
-                ?>
-                var parentRow = $("#"+eid).closest("tr");
-                if(parentRow.length){
-                    parentRow.bind("row_delete", function(event){
-                        var ed = CKEDITOR.instances[ eid ];
-                        if( typeof ed != "undefined" ){
-                            ed.destroy();
-                            CKEDITOR.remove( ed );
-                        }
-                    });
-                    parentRow.bind("_reorder_start", function(event){
-                        var ed = CKEDITOR.instances[ eid ];
-                        if( typeof ed != "undefined" ){
-                            if( typeof CKEDITOR.k_config_cks == "undefined" ) CKEDITOR.k_config_cks = [];
-                            CKEDITOR.k_config_cks[eid] = ed.config;
-                            var txtarea = $("#"+eid);
-                            var dummy = txtarea.next(".cke").clone().addClass("dummy");
-                            ed.destroy();
-                            CKEDITOR.remove( ed );
-                            txtarea.hide().after(dummy);
-                        }
-                    });
-                    parentRow.bind("_reorder_stop", function(event){
-                        CKEDITOR.replace( eid, CKEDITOR.k_config_cks[eid] );
-                        var txtarea = $("#"+eid);
-                        txtarea.next(".dummy").remove();
-                    });
-                }
-                <?php
-                $dyn_js = ob_get_contents();
-                ob_end_clean();
+            $quillConfig = array(
+                'toolbar'   => $toolbarGroups,
+                'rtl'       => (bool)$rtl,
+                'height'    => $heightPx,
+                'browseUrl' => $browseUrl,
+            );
 
-                if( $dynamic_insertion ){ // being added on-the-fly.. output template markup that will be duplicated for each dynamically added new row
-                    $tmp = $f->page->CKEditor->editor( $input_name, $value, $config );
+            // HOOK: quill_alter_config
+            $FUNCS->dispatch_event( 'quill_alter_config', array(&$quillConfig, $f, $input_name, $input_id, $dynamic_insertion) );
 
-                    if( preg_match('/<textarea.*?<\/textarea>/i', $tmp, $matches) ){
-                        $html .= $matches[0];
+            $encodedConfig = htmlspecialchars( json_encode($quillConfig, JSON_THROW_ON_ERROR), ENT_QUOTES, K_CHARSET );
+            $escapedName   = htmlspecialchars( (string)$input_name, ENT_QUOTES, K_CHARSET );
+            $escapedId     = htmlspecialchars( (string)$input_id, ENT_QUOTES, K_CHARSET );
+            $escapedValue  = htmlspecialchars( (string)$value, ENT_QUOTES, K_CHARSET );
+
+            $html .= '<div class="k-quill-wrap" style="width:' . $widthCss . ';">' . "\n";
+            $html .= '<textarea class="k_quill_textarea" name="' . $escapedName . '" id="' . $escapedId . '" data-k-quill="' . $encodedConfig . '" style="display:none;">' . $escapedValue . '</textarea>' . "\n";
+            $html .= '<div id="' . $escapedId . '_quill" class="k-quill-editor"' . ($rtl ? ' dir="rtl"' : '') . ' style="min-height:' . $heightPx . 'px;"></div>' . "\n";
+            $html .= '</div>' . "\n";
+
+            if( $dynamic_insertion ){
+                $html .= '<img src="' . K_SYSTEM_THEME_URL . 'assets/blank.gif" alt="" id="' . $escapedId . '_dummyimg" onload="var el=$(\'#' . $escapedId . '_dummyimg\'); if(!el.attr(\'idx\') && window.COUCH && COUCH.initQuill){ COUCH.initQuill(\'' . $escapedId . '\'); el.hide(); }" />';
+            }
+            elseif( $in_admin ){
+                $FUNCS->add_js( "$(function(){ if(window.COUCH && COUCH.initQuill){ COUCH.initQuill('" . addslashes($input_id) . "'); } });" );
+            }
+            else{
+                // the textarea and the editor's container precede this script, so the editor can be created right away
+                $jsId = json_encode( (string)$input_id, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_THROW_ON_ERROR );
+                $html .= '<script>if(window.COUCH && COUCH.initQuill){ COUCH.initQuill(' . $jsId . '); }</script>' . "\n";
+            }
+
+            return $html;
+        }
+
+        // The stylesheet and script of the richtext editor (Quill)
+        static function _quill_assets_html( $theme='snow' ){
+            $theme = ( $theme=='bubble' ) ? 'bubble' : 'snow';
+            $quillCssUrl = K_ADMIN_URL . 'includes/quill/quill.' . $theme . '.css?v=' . K_COUCH_BUILD;
+            $quillJsUrl  = K_ADMIN_URL . 'includes/quill/quill.js?v=' . K_COUCH_BUILD;
+
+            return '<link rel="stylesheet" href="' . htmlspecialchars($quillCssUrl, ENT_QUOTES, K_CHARSET) . '">' . "\n" .
+                   '<script src="' . htmlspecialchars($quillJsUrl, ENT_QUOTES, K_CHARSET) . '"></script>' . "\n" .
+                   '<style>.k-quill-wrap{background:#fff;}.k-quill-editor{min-height:180px;font-size:14px;}.k-quill-editor .ql-editor{min-height:180px;}</style>';
+        }
+
+        // Returns the JavaScript helpers of the richtext editor (COUCH.initQuill() etc.) for pages that do not
+        // load the admin-panel's main.js, i.e. front-end pages. The code lives in main.js (to keep a single copy
+        // of it) between two markers, and that part of the file is written to need nothing else from the admin-panel.
+        static function _quill_helper_js(){
+            static $js = null;
+
+            if( is_null($js) ){
+                $js = '';
+                $src = @file_get_contents( K_SYSTEM_THEME_DIR . 'includes/admin/main.js' );
+                if( is_string($src) ){
+                    $start = strpos( $src, '/* @couch-quill:start */' );
+                    $end = strpos( $src, '/* @couch-quill:end */' );
+                    if( $start!==false && $end!==false && $end > $start ){
+                        $js = substr( $src, $start, $end - $start );
+                        $js = str_ireplace( '</script', '<\\/script', $js ); // will be placed within a script element
                     }
-
-                    if( strpos($tmp, 'window.CKEDITOR_BASEPATH')!==false ){
-                        if( preg_match_all('/<script[^>]*>.*?<\/script>/s', $tmp, $matches, PREG_PATTERN_ORDER) ){
-                            $matches = $matches[0]; // scripts
-                            $tmp = array_pop( $matches );
-
-                            $html0 = '';
-                            foreach ($matches as $match) {
-                                $html0 .= $match;
-                            }
-                            if( strlen($html0) ){ $FUNCS->add_html( $html0 ); };
-                        }
-                    }
-
-                    if( preg_match('/CKEDITOR\\.replace\\(.*\\);/sim', $tmp, $matches) ){
-                        $html1 = str_replace( '\'', '"', $matches[0] );
-                    }
-
-                    // Being dynamically inserted (e.g. through 'repeatable' tag).
-                    // Simply outputting script will not work.
-                    // Have to use a workaround (http://24ways.org/2005/have-your-dom-and-script-it-too).
-                    // Additionally, we are adding an id - the logic is that the id gets duplicated into 'idx' for the 'template' row code.
-                    // This 'idx' will not be present in the cloned rows. We use this property to avoid executing JavaScript in template row.
-                    ob_start();
-                    ?>
-                    <img src="<?php echo K_SYSTEM_THEME_URL; ?>assets/blank.gif" alt="" id="<?php echo $input_id ?>_dummyimg" onload='
-                        el=$("#<?php echo $input_id ?>_dummyimg");
-                        if(!el.attr("idx")){
-                            <?php echo $html1 ?>
-
-                            var eid = "<?php echo $input_id ?>";
-                            <?php echo $dyn_js ?>
-
-                            el.css("display", "none");
-                        }
-                    ' />
-                    <?php
-                    $html .= ob_get_contents();
-                    ob_end_clean();
-
-                    return $html;
-
-                }
-                else{ /* not dynamically inserted but is being rendered within repeatable regions */
-                    $config['removePlugins'] = ( trim($config['removePlugins'])!='' ) ? $config['removePlugins'].',resize' : 'resize';
-
-                    static $done=0;
-                    if( !$done ){
-                        $done=1;
-                        ob_start();
-                        ?>
-                        $(function(){
-                            if( CKEDITOR && CKEDITOR.k_repeatable_cks ){
-                                $.each(CKEDITOR.k_repeatable_cks, function(index, value){
-                                    try{
-                                        var eid = value;
-                                        <?php echo $dyn_js ?>
-                                    }
-                                    catch(e){}
-                                });
-                            }
-                        });
-                        <?php
-                        $js = ob_get_contents();
-                        ob_end_clean();
-                        $FUNCS->add_js( $js );
-                    }
-
-                    $html .= $f->page->CKEditor->editor( $input_name, $value, $config );
-                    $html .= "<script type=\"text/javascript\">//<![CDATA[\n";
-                    $html .= "if( !CKEDITOR.k_repeatable_cks ) CKEDITOR.k_repeatable_cks = []; CKEDITOR.k_repeatable_cks.push( '". $input_id ."' );";
-                    $html .= "\n//]]></script>\n";
-
-                    return $html;
                 }
             }
 
-            $html .= $f->page->CKEditor->editor( $input_name, $value, $config );
-
-            return $html;
+            return $js;
         }
 
         // image
@@ -891,20 +812,21 @@
             $arr_vars['k_field_preview_width'] = $f->preview_width;
             $arr_vars['k_field_preview_height'] = $f->preview_height;
             $arr_vars['k_field_input_width'] = $f->input_width; // Set by repeatable tag
-            if( K_USE_KC_FINDER ){
-                $arr_vars['k_field_use_kcfinder'] = '1';
+            $arr_vars['k_field_use_kcfinder'] = '0';
 
-                $dirname = '';
-                $data = $f->data;
-                if( $data[0]==':' ){ // if local
-                    $pi = $FUNCS->pathinfo( substr($data, 1) );
-                    $dirname = urlencode( 'image/'.$pi['dirname'] );
-                }
-                $arr_vars['k_field_kcfinder_dir'] = $dirname;
+            $dirname = '';
+            $data = (string)$f->data;
+            if( $data !== '' && $data[0]==':' ){ // if local
+                $pi = $FUNCS->pathinfo( substr($data, 1) );
+                $dirname = ( $pi['dirname'] && $pi['dirname'] !== '.' ) ? $pi['dirname'] : '';
             }
-            else{
-                $arr_vars['k_field_use_kcfinder'] = '0';
-            }
+            $arr_vars['k_field_kcfinder_dir'] = $dirname;
+            $arr_vars['k_field_browse_url'] = K_ADMIN_URL . 'media-browser.php?' . http_build_query( array(
+                'type'   => 'image',
+                'KField' => $input_id,
+                'dir'    => $dirname,
+                'nonce'  => $FUNCS->create_nonce( 'media_manager' ),
+            ) );
             KField::add_browse_js();
 
             $CTX->set_all( $arr_vars );
@@ -943,20 +865,21 @@
             $arr_vars = array();
             $arr_vars['k_field_value'] = $f->get_data();
             $arr_vars['k_field_input_width'] = $f->input_width; // Set by repeatable tag
-            if( K_USE_KC_FINDER ){
-                $arr_vars['k_field_use_kcfinder'] = '1';
+            $arr_vars['k_field_use_kcfinder'] = '0';
 
-                $dirname = '';
-                $data = $f->data;
-                if( $data[0]==':' ){ // if local
-                    $pi = $FUNCS->pathinfo( substr($data, 1) );
-                    $dirname = urlencode( 'file/'.$pi['dirname'] );
-                }
-                $arr_vars['k_field_kcfinder_dir'] = $dirname;
+            $dirname = '';
+            $data = (string)$f->data;
+            if( $data !== '' && $data[0]==':' ){ // if local
+                $pi = $FUNCS->pathinfo( substr($data, 1) );
+                $dirname = ( $pi['dirname'] && $pi['dirname'] !== '.' ) ? $pi['dirname'] : '';
             }
-            else{
-                $arr_vars['k_field_use_kcfinder'] = '0';
-            }
+            $arr_vars['k_field_kcfinder_dir'] = $dirname;
+            $arr_vars['k_field_browse_url'] = K_ADMIN_URL . 'media-browser.php?' . http_build_query( array(
+                'type'   => 'file',
+                'KField' => $input_id,
+                'dir'    => $dirname,
+                'nonce'  => $FUNCS->create_nonce( 'media_manager' ),
+            ) );
             KField::add_browse_js();
 
             $CTX->set_all( $arr_vars );
@@ -1043,6 +966,13 @@
     }// end class KField
 
     class KFieldUser extends KField{
+        var $html_before = '';
+        var $html_after = '';
+        var $allowed_html_tags = '';
+        var $captcha_num = 0;
+        var $captcha_format = '';
+        var $captcha_reload_text = '';
+
         function __construct( $fields, &$siblings ){
             foreach( $fields as $k=>$v ){
                $this->$k = $v;
@@ -1080,12 +1010,13 @@
             else{
                 $this->data = ($this->k_type=='textarea' && $this->no_xss_check) ? $post_val : $FUNCS->cleanXSS( $post_val, 0, $this->allowed_html_tags );
             }
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         function _render( $input_name, $input_id, $extra='', $dynamic_insertion=0 ){
             global $FUNCS, $CTX;
 
+            $html = '';
             $value = $this->get_data();
             if( $this->k_type=='text' || $this->k_type=='password' || $this->k_type=='submit' || $this->k_type=='hidden' ){
                 $html = '<input type="'.$this->k_type.'" name="'.$input_name.'"  id="'.$input_id.'" value="'.$FUNCS->escape_HTML( $value, ENT_QUOTES, K_CHARSET ).'" '.$extra.'/>';
@@ -1145,24 +1076,21 @@
 
         function validate(){
             global $FUNCS;
-            if( $this->k_inactive ) return true;
+            // Security: Never bypass CAPTCHA validation via client-controlled k_inactive
+        if( $this->k_inactive && $this->k_type != 'captcha' ) return true;
 
             if( $this->k_type=='captcha' ){
                 if ( session_id() == '' ) { // session needed for validation
                     session_start();
                 }
                 $var = 'securimage_code_value'.$this->captcha_num;
+                $correct_code = false;
                 if( isset($_SESSION[$var]) && !empty($_SESSION[$var]) ){
-                    if( $_SESSION[$var] == strtolower(trim($this->get_data())) ){
+                    $expected = (string)$_SESSION[$var];
+                    unset( $_SESSION[$var] ); // Always invalidate immediately on attempt to prevent brute-force
+                    if( hash_equals($expected, strtolower(trim((string)$this->get_data()))) ){
                         $correct_code = true;
-                        $_SESSION[$var] = '';
                     }
-                    else{
-                        $correct_code = false;
-                    }
-                }
-                else{
-                    $correct_code = false;
                 }
 
                 if( !$correct_code ) $this->err_msg = 'Incorrect';
@@ -1178,6 +1106,7 @@
     // Custom fields used for rendering system fields in admin-panel
     class KPageFolderIDField extends KField{
         function pre_render( &$def ){
+            $visibile = 0;
             if( !$this->page->is_master && count($this->page->folders->children) && !$this->page->tpl_nested_pages /*&& !$this->page->parent_id*/ ){
                 $visibile = 1;
             }
@@ -1235,7 +1164,7 @@
                 $post_val = ( $_POST['f_publish_status'] ) ? $FUNCS->sanitize_posted_date() : '0000-00-00 00:00:00';
             }
             else{
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
                 if( $post_val == '' ){ // shortcut for unpublishing page
                     $post_val = '0000-00-00 00:00:00';
                 }
@@ -1298,7 +1227,7 @@
                 </div>
             <?php
             }
-            $html .= ob_get_contents();
+            $html = ob_get_contents();
             ob_end_clean();
             return $html;
         }
@@ -1312,7 +1241,7 @@
                 $post_val = $FUNCS->sanitize_posted_date();
             }
             else{
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
             }
             parent::store_posted_changes( $post_val );
         }
@@ -1343,7 +1272,7 @@
         function store_posted_changes( $post_val ){
             if( $this->deleted || $this->k_inactive ) return; // no need to store
 
-            $post_val = trim( $post_val );
+            $post_val = trim( (string)$post_val );
             if( $post_val !== '1' ){ $post_val = '0'; }
 
             if( $this->inverse ){ $post_val = ($post_val==='1') ? '0' : '1'; }
@@ -1388,7 +1317,7 @@
                 $post_val = ( isset($_POST['f_k_levels_list']) ) ? $_POST['f_k_levels_list'] : '0';
             }
             else{
-                $post_val = trim( $post_val );
+                $post_val = trim( (string)$post_val );
             }
             parent::store_posted_changes( intval($post_val) );
         }
@@ -1457,14 +1386,14 @@
 
             // strip off domain info from posted value, if it is an internal link
             $domain_prefix = K_SITE_URL;
-            $post_val = trim( $post_val );
+            $post_val = trim( (string)$post_val );
             if( strpos($post_val, $domain_prefix)===0 ){
                 $post_val = substr( $post_val, strlen($domain_prefix) );
                 $post_val = ( $post_val ) ? ':' . $post_val : ':'; // add marker
             }
 
             $this->data = $FUNCS->cleanXSS( $post_val );
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         function get_data_to_save(){
@@ -1476,7 +1405,7 @@
             $data = $this->data;
 
             // add domain info to internal links
-            if( $data[0]==':' ){ // if marker
+            if( isset($data[0]) && $data[0]==':' ){ // if marker
                 $data = substr( $data, 1 );
                 $data = K_SITE_URL . $data;
             }
@@ -1502,6 +1431,7 @@
     // get_data_to_save() returns back the $f->data to be saved into the database. It can modify the data to be stored if format differes.
     //
     // So now, $f->data at all times contains the same data as is stored in the database.
+    #[\AllowDynamicProperties]
     class KUserDefinedField extends KField{
 
         function __construct( $row, &$page, &$siblings ){
@@ -1509,7 +1439,7 @@
 
             // udf params
             $arr_params = array();
-            $custom_params = $row['custom_params'];
+            $custom_params = $row['custom_params'] ?? '';
             if( is_string($custom_params) && strlen($custom_params) ){
                 $arr_params = $FUNCS->unserialize($custom_params);
             }
@@ -1567,7 +1497,7 @@
 
             if( is_null($this->orig_data) ) $this->orig_data = $this->data;
             $this->data = $FUNCS->cleanXSS( $post_val );
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         // Output to front-end.
@@ -1588,9 +1518,10 @@
             }
 
             if( $this->search_type!='text' ){
-                $pos = strpos( $data, ".00");
+                $dataStr = (string)$data;
+                $pos = strpos( $dataStr, ".00");
                 if( $pos!==false ){
-                    $data = substr( $data, 0, $pos );
+                    $data = substr( $dataStr, 0, $pos );
                 }
             }
 
@@ -1696,7 +1627,7 @@
 
             if( is_null($this->orig_data) ) $this->orig_data = $this->data;
             $this->data = $FUNCS->cleanXSS( $post_val );
-            $this->modified = ( strcmp( $this->orig_data, $this->data )==0 ) ? false : true; // values unchanged
+            $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
         // Render input field

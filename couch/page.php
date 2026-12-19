@@ -40,6 +40,7 @@
     require_once( K_COUCH_DIR.'field.php' );
     require_once( K_COUCH_DIR.'folder.php' );
 
+    #[\AllowDynamicProperties]
     class KWebpage{
         var $tpl_name = null;
         var $tpl_title;
@@ -57,9 +58,19 @@
         var $tpl_custom_params = array();
         var $tpl_handlers = array();
         var $tpl_type = '';
+        var $tpl_parent = '';
+        var $tpl_icon = '';
         var $tpl_has_globals = 0;
+        var $tpl_folder_masterpage = '';
+        var $tpl_comment_masterpage = '';
+        var $tpl_routable = 0;
+        var $tpl_has_subtemplates = 0;
+        var $tpl_subtpl_selector_label = '';
+        var $tpl_subtpl_selector_is_advanced = 0;
+        var $__args = array();
 
         var $id = null;
+        var $template_id = null;
         var $parent_id = 0;
         var $page_title;
         var $page_name = null;
@@ -92,10 +103,20 @@
         var $menu_text;
         var $is_pointer;
         var $pointer_link;
+        var $pointer_link_detail;
         var $open_external;
         var $masquerades;
         var $strict_matching;
+        var $ref_count = 1;
+        var $creation_ip = '';
+        var $creation_IP = '';
+        var $file_name = '';
+        var $file_ext = '';
+        var $file_size = 0;
+        var $file_meta = '';
+        var $k_order = 0;
         var $nested_page_obj;
+        var $form_dependencies = null;
 
         var $html;
         var $link;
@@ -104,8 +125,8 @@
 
         var $forms = array();
         var $form_num = 0;
+        var $captcha_num = 0;
 
-        var $CKEditor = null; // used by KField while rendering itself
         var $content_type; //can be optionally set by script via 'content_type' tag
 
         var $accessed_via_browser = 0; // will be set to 1 for only the template accessed via URL in browser
@@ -115,9 +136,9 @@
         function __construct( $template_id=null, $page_id=null, $page_name=null, $html=null, $skip_custom_fields=null ){
             global $FUNCS;
 
-            $template_id = trim( $template_id );
-            $page_id = trim( $page_id );
-            $page_name = trim( $page_name );
+            $template_id = trim( (string)$template_id );
+            $page_id = trim( (string)$page_id );
+            $page_name = trim( (string)$page_name );
 
             if( $template_id ){
                 if( $FUNCS->is_non_zero_natural($template_id) ){
@@ -199,7 +220,7 @@
                 }
             }
             else{
-                if( array_key_exists( $this->tpl_id, $FUNCS->cached_templates ) ){
+                if( !is_null($this->tpl_id) && array_key_exists( $this->tpl_id, $FUNCS->cached_templates ) ){
                     $rec = $FUNCS->cached_templates[$this->tpl_id];
                 }
                 else{
@@ -219,7 +240,7 @@
             }
 
             // custom template params
-            $custom_params = $rec['custom_params'];
+            $custom_params = (string)($rec['custom_params'] ?? '');
             if( strlen($custom_params) ){
                 $custom_params = $FUNCS->unserialize($custom_params);
             }
@@ -235,27 +256,27 @@
             $this->tpl_id = $rec['id'];
             $this->tpl_is_clonable = $rec['clonable'];
             $this->tpl_desc = $rec['description'];
-            $this->tpl_access_level = $rec['access_level'];
-            $this->tpl_is_commentable = $rec['commentable'];
-            $this->tpl_is_executable = $rec['executable'];
-            $this->tpl_is_hidden = $rec['hidden'];
-            $this->tpl_order = $rec['k_order'];
-            $this->tpl_dynamic_folders = $rec['dynamic_folders'];
-            $this->tpl_nested_pages = $rec['nested_pages'];
+            $this->tpl_access_level = $rec['access_level'] ?? 0;
+            $this->tpl_is_commentable = $rec['commentable'] ?? 0;
+            $this->tpl_is_executable = $rec['executable'] ?? 1;
+            $this->tpl_is_hidden = $rec['hidden'] ?? 0;
+            $this->tpl_order = $rec['k_order'] ?? 0;
+            $this->tpl_dynamic_folders = $rec['dynamic_folders'] ?? 0;
+            $this->tpl_nested_pages = $rec['nested_pages'] ?? 0;
             if( !$this->tpl_is_clonable ) $this->tpl_nested_pages = 0;
-            $this->tpl_gallery = $rec['gallery'];
+            $this->tpl_gallery = $rec['gallery'] ?? 0;
             if( !$this->tpl_is_clonable ) $this->tpl_gallery = 0;
             if( $this->tpl_gallery ) $this->tpl_nested_pages = 0;
 
-            $this->tpl_handlers = array_filter( array_map("trim", explode(',', $rec['handler'])) );
+            $this->tpl_handlers = array_filter( array_map("trim", explode(',', (string)($rec['handler'] ?? ''))) );
             foreach( $this->tpl_handlers as $handler ){
                 $handler_name = 'tpl_handler_' . $handler;
                 $this->$handler_name = 1;
             }
-            $this->tpl_type = $rec['type'];
-            $this->tpl_parent = $rec['parent'];
-            $this->tpl_icon = $rec['icon'];
-            $this->tpl_has_globals = $rec['has_globals'];
+            $this->tpl_type = $rec['type'] ?? '';
+            $this->tpl_parent = $rec['parent'] ?? '';
+            $this->tpl_icon = $rec['icon'] ?? '';
+            $this->tpl_has_globals = $rec['has_globals'] ?? 0;
 
             // HOOK: alter_template_info
             // At this point only the template's info is available in the page object. Can be be manipulated.
@@ -292,9 +313,14 @@
                     $f->page_id = $this->id;
                     unset( $f->siblings );
                     $f->siblings = &$this->fields;
+                    // unset() first to break any reference shared with the cached original, then
+                    // restore the declared defaults so later reads do not hit undefined properties
                     unset( $f->data );
+                    $f->data = null;
                     unset( $f->orig_data );
+                    $f->orig_data = null;
                     unset( $f->k_inactive );
+                    $f->k_inactive = 0;
 
                     $f->_prep_cached();
 
@@ -534,7 +560,8 @@
             global $FUNCS;
 
             if( $this->tpl_nested_pages ){
-                $this->folders = new KFolder( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $tpl_name, new KError()/*dummy*/ );
+                $dummy_err = new KError();
+                $this->folders = new KFolder( array('id'=>'-1', 'name'=>'_root_', 'pid'=>'-1'), $this->tpl_name, $dummy_err );
                 return;
             }
             $this->folders = &$FUNCS->get_folders_tree( $this->tpl_id, $this->tpl_name, 'name', 'asc' );
@@ -856,14 +883,9 @@
             $vals = array();
             foreach( $tbls as $tbl ){
                 $sql = "SELECT field_id, value FROM ".$tbl." WHERE page_id='".$page_id."'";
-
-                $result = @mysql_query( $sql, $DB->conn );
-                if( !$result ){
-                    ob_end_clean();
-                    die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-                }
-                while( $row=mysql_fetch_row($result) ){
-                    $vals[$row[0]]=$row[1];
+                $rows = $DB->raw_select_rows( $sql );
+                foreach( $rows as $row ){
+                    $vals[$row[0]] = $row[1];
                 }
             }
 
@@ -894,6 +916,9 @@
             $DB->begin();
 
             $this->__args = func_get_args();
+            $last_id = 0;
+            $reset_weights_of = 0;
+            $refresh_tree = 0;
 
             // HOOK: page_presave
             // the save process is about to begin.
@@ -1080,18 +1105,21 @@
                             if( extension_loaded('gd') && function_exists('gd_info') ){
                                 $src = $f->get_data();
                                 if( strpos($src, $domain_prefix)===0 ){ // process image only if local
-                                    $src = substr( $src, strlen($domain_prefix) );
-                                    if( $src ){
-                                        $src = $Config['UserFilesAbsolutePath'] . 'image/' . $src;
+                                    $rel_src = substr( $src, strlen($domain_prefix) );
+                                    $confined_src = (new \CouchCMS\Security\PathGuard())->confine( $Config['UserFilesAbsolutePath'] . 'image', (string)$rel_src, true );
+                                    if( $confined_src !== null ){
+                                        $src = $confined_src;
 
                                         // is EXIF data required?
-                                        if( $this->tpl_gallery && K_EXTRACT_EXIF_DATA && $f->name=='gg_image' ){
-                                            require_once( K_COUCH_DIR.'includes/phpExifRW/exifReader.inc' );
-                                            $exifreader = new phpExifReader( $src );
-                                            if( !($exifreader->errno || $exifreader->errorno) ){
-                                                $exifreader->ImageReadMode = 1;
-                                                $exifdata = $FUNCS->filterExif( $exifreader->getImageInfo() );
-                                                $resized = 1; // do not manipulate uploaded image if contains exif (GD destroys exif).
+                                        if( $this->tpl_gallery && K_EXTRACT_EXIF_DATA && $f->name=='gg_image' && function_exists('exif_read_data') ){
+                                            try {
+                                                $rawExif = @exif_read_data( $src, 'EXIF', true );
+                                                if( is_array($rawExif) ){
+                                                    $exifdata = $FUNCS->filterExif( $rawExif );
+                                                    $resized = 1; // do not manipulate uploaded image if contains exif (GD destroys exif).
+                                                }
+                                            } catch ( \Throwable $e ) {
+                                                $exifdata = array();
                                             }
                                         }
 
@@ -1194,7 +1222,7 @@
                                     $arr_update['file_ext'] = $path_parts['extension'];
                                     $arr_update['file_size'] = @filesize( $src );
                                     if( is_array($exifdata) && count($exifdata) ){
-                                        $arr_update['file_meta'] = $FUNCS->serialize( $exifdata );
+                                        $arr_update['file_meta'] = $FUNCS->json_encode( $exifdata );
                                     }
                                     else{
                                         $arr_update['file_meta'] = '';
@@ -1263,15 +1291,16 @@
 
                     if( $v['type']=='text' ){
                         $data_table = K_TBL_DATA_TEXT;
+                        $is_not_searchable = !empty($v['not_searchable']);
                         if( isset($v['search_data']) ){ // presence of this signifies it is a udf
-                            $arr_custom_update['search_value'] = ( $v['not_searchable']==1 ) ? '' : $FUNCS->strip_tags( $v['search_data'] );
+                            $arr_custom_update['search_value'] = $is_not_searchable ? '' : $FUNCS->strip_tags( $v['search_data'] );
                         }
                         else{ // core types
-                            if( $v['strip_domain'] && substr($v['data'], 0, 1)==':' ){
-                                $arr_custom_update['search_value'] = ( $v['not_searchable']==1 ) ? '' : substr( $v['data'], 1 ); //..or should the entire path be stripped?
+                            if( !empty($v['strip_domain']) && substr($v['data'], 0, 1)==':' ){
+                                $arr_custom_update['search_value'] = $is_not_searchable ? '' : substr( $v['data'], 1 ); //..or should the entire path be stripped?
                             }
                             else{
-                                $arr_custom_update['search_value'] = ( $v['not_searchable']==1 ) ? '' : $FUNCS->strip_tags( $v['data'] ); //TODO: strip shortcodes
+                                $arr_custom_update['search_value'] = $is_not_searchable ? '' : $FUNCS->strip_tags( $v['data'] ); //TODO: strip shortcodes
                             }
                         }
                     }
@@ -1620,13 +1649,17 @@
 
                 // delete images of gallery pages
                 if( $this->tpl_gallery && !$draft ){
+                    $guard = new \CouchCMS\Security\PathGuard();
+                    $imgBase = $Config['UserFilesAbsolutePath'] . 'image';
                     for( $x=0; $x<count($this->fields); $x++ ){
                         $f = $this->fields[$x];
                         if( (!$f->system) && (($f->k_type=='image' && $f->name=='gg_image')||($f->k_type=='thumbnail' && $f->assoc_field=='gg_image')) ){
-                            $src = $f->data;
-                            if( $src[0]==':' ){ // if local
-                                $src = $Config['UserFilesAbsolutePath'] . 'image/' . substr( $src, 1 );
-                                @unlink( $src );
+                            $src = (string)$f->data;
+                            if( isset($src[0]) && $src[0]==':' ){ // if local
+                                $confined = $guard->confine( $imgBase, substr($src, 1), true );
+                                if( $confined !== null ){
+                                    @unlink( $confined );
+                                }
                             }
                         }
                     }
@@ -1636,16 +1669,20 @@
         }
 
         function get_access_level( &$inherited ){
+            $tpl_access = (int)$this->tpl_access_level;
+            $folder_access = ($this->folder) ? (int)$this->folder->access_level : 0;
             if( (!$this->tpl_is_clonable) || ($this->tpl_is_clonable && !$this->is_master) ){
-                $tpl_access = $this->tpl_access_level;
-                $folder_access = ($this->folder) ? $this->folder->access_level : 0;
                 if( $tpl_access || $folder_access ){
                     $inherited = 1;
                     return ( $tpl_access > $folder_access ) ? $tpl_access : $folder_access;
                 }
                 return (int)$this->access_level;
             }
-            return 0; // no 'page-level' access control for non-clonable templates and templates in list-views
+            if( $tpl_access || $folder_access ){
+                $inherited = 1;
+                return ( $tpl_access > $folder_access ) ? $tpl_access : $folder_access;
+            }
+            return 0;
         }
 
         // Custom field validator for nested pages
@@ -1864,10 +1901,10 @@
                         $vars['k_archive_date'] = $this->archive_date;
                         $vars['k_next_archive_date'] = $this->next_archive_date;
                         $vars['k_archive_link'] = K_SITE_URL . $this->link;
-                        if( $this->is_archive_day_view ){
+                        if( !empty($this->is_archive_day_view) ){
                             $vars['k_is_day'] = 1;
                         }
-                        elseif( $this->is_archive_month_view ){
+                        elseif( !empty($this->is_archive_month_view) ){
                             $vars['k_is_month'] = 1;
                         }
                         else{

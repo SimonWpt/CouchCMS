@@ -70,6 +70,7 @@
         static function invoke( $ignore_level=0 ){
             global $DB, $FUNCS, $PAGE, $AUTH, $CTX, $k_cache_file;
 
+            $ignore_context = 0;
             if( $ignore_level > 0 ){
                 $ignore_canonical_url = 1; // if set, the url used to access page is not checked to be canonical.
                 if( $ignore_level > 1 ){
@@ -86,6 +87,9 @@
             $page_id = null;
             $folder_id = null;
             $archive_date = null;
+            $next_archive_date = null;
+            $year = $month = $day = null;
+            $is_archive_day_view = $is_archive_month_view = $is_archive_year_view = 0;
             $page_name = null;
             $folder_name = null;
             $comment_id = null;
@@ -262,7 +266,7 @@
                 elseif( K_PRETTY_URLS && $_SERVER['REQUEST_METHOD']!='POST' && !$PAGE->parent_id /*&& $PAGE->tpl_is_clonable*/ && $CTX->script!='404.php' && !$ignore_canonical_url ){
                     $url = $FUNCS->get_url();
                     if( $url ){
-                        if( $_GET['_nr_'] ){ //page link being masqueraded. Normalize before comparision.
+                        if( !empty($_GET['_nr_']) ){ //page link being masqueraded. Normalize before comparision.
                             $masq_tpl_name = $FUNCS->get_pretty_template_link( $PAGE->tpl_name ); /*masquereded name*/
                             $unmasq_tpl_name = $FUNCS->get_pretty_template_link_ex( $PAGE->tpl_name, $dummy, 0 ); /*unmasquereded name*/
                             $canonical_url = K_SITE_URL . $unmasq_tpl_name . substr( $PAGE->link, strlen($masq_tpl_name) ); //replace masquered name with unmasqueraded
@@ -273,7 +277,7 @@
                         if( $url != $canonical_url ){
                             // Redirect to canonical url
                             // append querystring params, if any
-                            if( $_GET['_nr_'] ){ //page link being masqueraded
+                            if( !empty($_GET['_nr_']) ){ //page link being masqueraded
                                 $redirect_url = $FUNCS->get_qs_link( K_SITE_URL . $PAGE->link );
                             }
                             else{
@@ -294,6 +298,7 @@
 
             if( !(K_PAID_LICENSE || K_REMOVE_FOOTER_LINK) ){
                 if( strpos($content_type, 'html')!==false ){
+                    $_split_at = 0;
                     $_cnt = preg_match_all( "/<\/[^\S]*BODY[^\S]*>/is", $html, $matches, PREG_OFFSET_CAPTURE );
                     if( $_cnt ){
                         $_split_at = $matches[0][count($matches[0])-1][1];
@@ -328,7 +333,7 @@
             $FUNCS->dispatch_event( 'alter_final_page_output', array(&$html, &$PAGE, &$k_cache_file, &$redirect_url, &$content_type_header) );
 
             // See if ouput needs to be cached
-            if( $k_cache_file && strlen( trim($html) ) && !$PAGE->no_cache ){
+            if( $k_cache_file && strlen( trim($html) ) && empty($PAGE->no_cache) ){
                 $handle = @fopen( $k_cache_file, 'c' );
                 if( $handle ){
                     if( $redirect_url ){
@@ -352,10 +357,18 @@
                         }
 
                     }
-                    if( flock($handle, LOCK_EX) ){
+                    // Output that is not valid UTF-8 (a template serving another charset, binary data ..)
+                    // cannot be represented in JSON as is; store it base64-encoded instead of failing the request.
+                    $cache_payload = json_encode( $pg );
+                    if( $cache_payload === false && isset($pg['cached_html']) ){
+                        $pg['cached_html_b64'] = base64_encode( (string)$pg['cached_html'] );
+                        unset( $pg['cached_html'] );
+                        $cache_payload = json_encode( $pg, JSON_INVALID_UTF8_SUBSTITUTE );
+                    }
+                    if( is_string($cache_payload) && flock($handle, LOCK_EX) ){
                         ftruncate( $handle, 0 );
                         rewind( $handle );
-                        fwrite( $handle, serialize( $pg ) );
+                        fwrite( $handle, $cache_payload );
                         fflush( $handle );
                         flock( $handle, LOCK_UN );
                     }

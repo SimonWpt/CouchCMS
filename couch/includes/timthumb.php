@@ -134,6 +134,8 @@ function k_resize_image( $src, $dest=0, $new_width=0, $new_height=0, $zoom_crop=
         }
 
         // create a new true color image
+        $new_width = (int)round( $new_width );
+        $new_height = (int)round( $new_height );
         $canvas = imagecreatetruecolor( $new_width, $new_height );
         imagealphablending($canvas, false);
         // Create a new transparent color for image
@@ -225,8 +227,8 @@ function k_resize_image( $src, $dest=0, $new_width=0, $new_height=0, $zoom_crop=
         // output image to browser based on mime type
         save_image($mime_type, $canvas, $dest, $quality);
 
-        // remove image from memory
-        imagedestroy($canvas);
+        // release GdImage reference (imagedestroy is deprecated in PHP 8.5)
+        unset($canvas);
 
         return $thumb_name;
 
@@ -316,7 +318,6 @@ function mime_type($file) {
             $finfo = @finfo_open(FILEINFO_MIME);
             if ($finfo != '') {
                 $mime_type = finfo_file($finfo, $file);
-                finfo_close($finfo);
             }
         }
     }

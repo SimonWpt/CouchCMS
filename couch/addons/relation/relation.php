@@ -100,14 +100,10 @@
             $fid = $this->id;
 
             $sql = "SELECT cid FROM ".K_TBL_RELATIONS." WHERE pid = '".$pid."' AND fid = '".$fid."'";
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $rows = $DB->raw_select_rows( $sql );
 
             $this->items_selected = array();
-            while( $row=mysql_fetch_row($result) ){
+            foreach( $rows as $row ){
                 $this->items_selected[] = $row[0];
             }
         }
@@ -168,6 +164,7 @@
             $fsql = $this->_get_folder_sql( $tpl_id );
 
             // reverse has one?
+            $rsql = '';
             if( $this->reverse_has=='one' ){
                 // show only pages that are not already selected by others of the same relation field
                 $rsql = $this->_get_reverse_has_one_sql();
@@ -193,23 +190,18 @@
                 $sql .= "ORDER BY p.".$orderby." ".$order."\r\n";
             }
 
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $res_rows = $DB->raw_select_rows( $sql );
 
             if( is_array($arr_posted) && !$for_render ){
-                while( $row=mysql_fetch_row($result) ){
+                foreach( $res_rows as $row ){
                     $rows[] = $row[0];
                 }
             }
             else{
-                while( $row=mysql_fetch_row($result) ){
+                foreach( $res_rows as $row ){
                     $rows[$row[0]] = $row[1];
                 }
             }
-            mysql_free_result( $result );
 
             return $rows;
         }
@@ -217,7 +209,8 @@
         function _get_folder_sql( $tpl_id ){
             global $FUNCS, $DB;
 
-            $folder = trim( $this->folder );
+            $fsql = '';
+            $folder = trim( (string)$this->folder );
             $include_subfolders = ( $this->include_subfolders==0 ) ? 0 : 1;
             if( $folder!='' ){
 
@@ -461,14 +454,10 @@
             $fid = $this->id;
 
             $sql = "SELECT cid FROM ".K_TBL_RELATIONS." WHERE pid = '".$pid."' AND fid = '".$fid."'";
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $rows = $DB->raw_select_rows( $sql );
 
             $arr_recs = array();
-            while( $row=mysql_fetch_row($result) ){
+            foreach( $rows as $row ){
                 $arr_recs[] = $row[0];
             }
 
@@ -530,12 +519,15 @@
             }
 
             // get the related template's name
-            $obj_field = new Relation( $rs[0], new KError('dummy'), new KError('dummy') );
+            $dummy1 = new KError('dummy');
+            $dummy2 = new KError('dummy');
+            $obj_field = new Relation( $rs[0], $dummy1, $dummy2 );
             $related_template_name = trim( $obj_field->masterpage );
             if( !$related_template_name ) return;
             unset( $obj_field );
 
             // delegate over to 'pages' tag with the additional info (taking care to change the 'masterpage' attribute if set)
+            $added = 0;
             for( $x=0; $x<count($params); $x++ ){
                 $param = &$params[$x];
                 if( strtolower($param['lhs'])=='masterpage' ){
@@ -748,6 +740,7 @@
 
             $manage = ( $f->show_manage ) ? '<a href="'.K_ADMIN_URL.K_ADMIN_PAGE.'?o='.urlencode($f->masterpage).'&q=list" class="btn manage" target="_blank">'.$FUNCS->t('manage').'</a>' : '';
 
+            $html = '';
             if( $f->has=='one' ){
                 $selected = ( count($f->items_selected) ) ? $f->items_selected[0] : ''; // can have only one item selected
                 if( $f->simple_mode ){

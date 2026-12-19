@@ -194,6 +194,7 @@
             $types = trim( $tiles );
             $render_content = ( $render_content==1 ) ? 1 : 0;
 
+            $html = '';
             if( $var ){
                 // get the data array from CTX
                 $obj = &$CTX->get_object( $var );
@@ -219,12 +220,9 @@
                             $tpls = array();
                             $page_ids = trim( implode(',', $rows) );
                             $sql = "SELECT id, template_id FROM ".K_TBL_PAGES." WHERE id IN (".$page_ids.")";
-                            $rs = @mysql_query( $sql, $DB->conn );
-                            if( $rs ){
-                                while( $rec = mysql_fetch_row($rs) ) {
-                                    $tpls[$rec[0]] = $rec[1];
-                                }
-                                mysql_free_result( $rs );
+                            $recRows = $DB->raw_select_rows( $sql );
+                            foreach( $recRows as $rec ){
+                                $tpls[$rec[0]] = $rec[1];
                             }
 
                             $tmp = array();
@@ -363,14 +361,10 @@
             $sql .= "WHERE r.pid = '".$pid."' AND r.fid = '".$fid."' AND t.deleted = '0'\r\n";
             $sql .= "ORDER BY r.weight asc\r\n";
 
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $rows = $DB->raw_select_rows( $sql );
 
             $this->items_selected = array();
-            while( $row=mysql_fetch_row($result) ){
+            foreach( $rows as $row ){
                 $this->items_selected[] = $row[0];
             }
         }
@@ -391,8 +385,8 @@
             $data = is_array( $post_val ) ? $post_val : array();
             if( count($data) ){
                 $sort_field = '_f_'.$this->name.'_sortorder';
-                if( strlen(trim($_POST[$sort_field])) ){
-                    $arr_sort = array_map( "trim", explode( ',', $_POST[$sort_field] ) );
+                if( isset($_POST[$sort_field]) && strlen(trim((string)$_POST[$sort_field])) ){
+                    $arr_sort = array_map( "trim", explode( ',', (string)$_POST[$sort_field] ) );
                     $tmp = array(); $x = 0;
                     foreach( $arr_sort as $pos ){
                         if( is_numeric($pos) && isset($data[$pos]) ){
@@ -403,17 +397,82 @@
                 }
             }
 
-            $arr_posted = array();
-            for( $x=0; $x<count($data); $x++ ){
-                if( $FUNCS->is_non_zero_natural($data[$x]['pid']) ) $arr_posted[]= $data[$x]['pid'];
+            // IDs as stored in the database (normalized to integers so that they compare
+            // reliably with the posted values regardless of the DB driver's return type).
+            $selected = array();
+            foreach( (array)$this->items_selected as $cid ){
+                $selected[] = (int)$cid;
             }
 
-            $this->items_deleted = array_diff( $this->items_selected, $arr_posted );
-            $this->items_inserted = array_diff( $arr_posted, $this->items_selected );
-            if( $this->items_selected !== $arr_posted ){
+            $posted_pids = array();
+            for( $x=0; $x<count($data); $x++ ){
+                if( isset($data[$x]['pid']) && $FUNCS->is_non_zero_natural($data[$x]['pid']) ){
+                    $posted_pids[] = (int)$data[$x]['pid'];
+                }
+            }
+
+            // Tiles already attached to this field are always accepted (re-posting an existing
+            // relation grants nothing, and dropping one would silently delete content).
+            // Only tiles being newly attached need to be vetted.
+            $new_pids = array_values( array_unique(array_diff($posted_pids, $selected)) );
+            $vetted = ( count($new_pids) ) ? $this->_vet_new_tiles( $new_pids ) : array();
+
+            $arr_posted = array();
+            foreach( $posted_pids as $tile_pid ){
+                if( in_array($tile_pid, $selected, true) || in_array($tile_pid, $vetted, true) ){
+                    $arr_posted[] = $tile_pid;
+                }
+            }
+
+            $this->items_deleted = array_diff( $selected, $arr_posted );
+            $this->items_inserted = array_diff( $arr_posted, $selected );
+            if( $selected !== $arr_posted ){
                 $this->modified = true;
             }
             $this->items_selected = $arr_posted;
+        }
+
+        // Returns the IDs of the templates the tiles of this field may belong to,
+        // or null if the field's schema does not pin its tiles to specific templates
+        // (as is the case with the page-builder, where tiles are cloned from other mosaics).
+        function _get_allowed_tpl_ids(){
+            $allowed_tpl_ids = array();
+
+            $schema = $this->_get_schema();
+            if( is_array($schema) ){
+                foreach( $schema as $tile ){
+                    if( is_array($tile) && !empty($tile['tpl_id']) ){
+                        $allowed_tpl_ids[] = (int)$tile['tpl_id'];
+                    }
+                }
+            }
+
+            return count( $allowed_tpl_ids ) ? $allowed_tpl_ids : null;
+        }
+
+        // Given IDs of pages that are being newly attached as tiles, returns those that
+        // exist, are accessible to the current user and (where the schema defines the
+        // tile templates) belong to one of this field's tile templates.
+        function _vet_new_tiles( $pids ){
+            global $DB, $AUTH;
+
+            $pids = array_filter( array_map('intval', (array)$pids) );
+            if( !count($pids) ) return array();
+
+            $allowed_tpl_ids = $this->_get_allowed_tpl_ids();
+            $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
+
+            $vetted = array();
+            $rs = $DB->select( K_TBL_PAGES, array('id', 'template_id', 'access_level'), "id IN (" . implode(',', $pids) . ")" );
+            if( is_array($rs) ){
+                foreach( $rs as $rec ){
+                    if( (int)$rec['access_level'] > $user_level ) continue;
+                    if( is_array($allowed_tpl_ids) && !in_array((int)$rec['template_id'], $allowed_tpl_ids, true) ) continue;
+                    $vetted[] = (int)$rec['id'];
+                }
+            }
+
+            return $vetted;
         }
 
         function is_empty(){
@@ -521,14 +580,10 @@
             }
             else{
                 // decrease ref_count of all child pages
-                $sql = "UPDATE ". K_TBL_PAGES." p\r\n";
-                $sql .= "INNER JOIN ".K_TBL_RELATIONS." r\r\n";
-                $sql .= "ON (p.id = r.cid)\r\n";
-                $sql .= "SET p.ref_count = p.ref_count - 1\r\n";
-                $sql .= "WHERE r.pid='". $DB->sanitize( $page_id ) ."' AND r.fid='".$this->id."'";
+                $sql = "UPDATE ". K_TBL_PAGES." SET ref_count = ref_count - 1 WHERE id IN (SELECT r.cid FROM ".K_TBL_RELATIONS." r WHERE r.pid='". $DB->sanitize( $page_id ) ."' AND r.fid='".$this->id."')";
 
                 $DB->_query( $sql );
-                $rs = $DB->rows_affected = mysql_affected_rows( $DB->conn );
+                $rs = $DB->rows_affected;
                 if( $rs==-1 ) die( "ERROR: Mosaic unable to update ref_count in K_TBL_PAGES" );
 
                 // Remove all records from the relation table for the page being deleted
@@ -582,14 +637,10 @@
             $sql .= "WHERE r.pid = '".$pid."' AND r.fid = '".$fid."' AND t.deleted = '0'\r\n";
             $sql .= "ORDER BY r.weight asc\r\n";
 
-            $result = @mysql_query( $sql, $DB->conn );
-            if( !$result ){
-                ob_end_clean();
-                die( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-            }
+            $rows = $DB->raw_select_rows( $sql );
 
             $arr_recs = array();
-            while( $row=mysql_fetch_row($result) ){
+            foreach( $rows as $row ){
                 $arr_recs[] = $row[0];
             }
 
@@ -606,7 +657,7 @@
             $sql = "UPDATE " . K_TBL_PAGES . " SET ref_count = ref_count ".$op." 1, status = ".K_MOSAIC_STATUS_DEFAULT." WHERE id='". $DB->sanitize( $cid ) ."'";
 
             $DB->_query( $sql );
-            $rs = $DB->rows_affected = mysql_affected_rows( $DB->conn );
+            $rs = $DB->rows_affected;
             if( $rs==-1 ) die( "ERROR: Mosaic unable to update ref_count in K_TBL_PAGES" );
         }
 
@@ -805,13 +856,8 @@
                 $sql = $arr_sql[$x];
                 $GC->log( $pid . ":\r\n ".$sql );
 
-                $result = @mysql_query( $sql, $DB->conn );
-                if( !$result ){
-                    $GC->log( "Could not successfully run query: " . mysql_error( $DB->conn ) );
-                    return; // error in query
-                }
-
-                while( $row=mysql_fetch_assoc($result) ){
+                $rows = $DB->raw_select( $sql );
+                foreach( $rows as $row ){
                     if( $x==1 ){
                         // remove template along with the fields and folders defined for it
                         $DB->delete( K_TBL_FIELDS, "template_id='" . $DB->sanitize( $row['id'] ). "'" );
@@ -882,7 +928,7 @@
                 'name'=>'delete_tile',
                 'path'=>'delete_tile/{:nonce}/{:fid}',
                 'constraints'=>array(
-                    'nonce'=>'([a-fA-F0-9]{32})',
+                    'nonce'=>'([a-fA-F0-9]{64})',
                     'fid'=>'([1-9]\d*)',
                 ),
                 'include_file'=>K_ADDONS_DIR.'mosaic/mosaic.php',
@@ -892,6 +938,16 @@
             $FUNCS->register_route( 'mosaic', $route );
         }
 
+        static function render_created_tile_handler( $params, $node ){
+            global $CTX, $PAGE, $FUNCS;
+            $link = $FUNCS->generate_route( $PAGE->tpl_name, 'edit_view', array('nonce'=>$FUNCS->create_nonce('edit_page_'.$PAGE->id), 'id'=>$PAGE->id) );
+            // This tag has a scope of its own which is discarded as soon as the handler returns,
+            // so the link has to be set in the global scope for the template to see it.
+            $CTX->set( 'update_link', $link, 'global' );
+            $CTX->set_object( 'k_bound_page', $PAGE, 'global' );
+            return KMosaic::_get_default_content( $PAGE->tpl_id, 1 );
+        }
+
     }// end class
 
     // Register
@@ -899,6 +955,7 @@
     $FUNCS->register_tag( 'mosaic', array('KMosaic', 'tag_handler'), 1, 0 ); // The helper 'shim' tag that helps create the above UDF
     $FUNCS->register_tag( 'tile', array('KMosaic', 'tile_handler') );
     $FUNCS->register_tag( 'show_mosaic', array('KMosaic', 'show_handler'), 1, 1 ); // The helper tag that shows the variables via CTX
+    $FUNCS->register_tag( 'mosaic_render_created_tile', array('KMosaic', 'render_created_tile_handler'), 1, 0 );
     $FUNCS->add_event_listener( 'register_renderables',  array('KMosaic', 'register_renderables') );
     $FUNCS->add_event_listener( 'register_gc_jobs',  array('KMosaic', 'register_gc_jobs') );
 

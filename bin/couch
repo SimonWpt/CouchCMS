@@ -1,0 +1,780 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// Command line only: never answer a web request, should the file ever end up below a document root.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+use CouchCMS\Domain\AccessLevel;
+use CouchCMS\Domain\FieldType;
+use CouchCMS\Domain\TemplateSchema;
+use CouchCMS\Security\PasswordHasher;
+use CouchCMS\Security\PathGuard;
+use CouchCMS\Storage\Filesystem\ContentFileStore;
+use CouchCMS\Storage\Filesystem\ContentSyncService;
+use CouchCMS\Storage\Migration\MysqlToHybridMigrator;
+use CouchCMS\Storage\Sqlite\LegacyDatabaseBridge;
+use CouchCMS\Storage\Sqlite\SqliteConnection;
+use CouchCMS\Storage\Sqlite\SqliteIndexRepository;
+use CouchCMS\Version;
+use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Helper\QuestionHelper;
+use Symfony\Component\Console\Input\InputArgument;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Console\Question\ConfirmationQuestion;
+use Symfony\Component\Console\Question\Question;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$rootDir = dirname(__DIR__);
+
+// ---------------------------------------------------------------------------------------------------------
+// Site configuration: the CLI works on the same database, content directory and table prefix as the website.
+// couch/config.php only holds define() calls behind an "if (!defined('K_COUCH_DIR')) die();" guard.
+// COUCH_CONFIG=/path/to/config.php selects another file, COUCH_CONFIG= (empty) ignores the configuration.
+// Command line options (--db, --content, --prefix) override what the configuration says.
+// ---------------------------------------------------------------------------------------------------------
+$configFile = getenv('COUCH_CONFIG');
+if ($configFile === false) {
+    $configFile = $rootDir . '/couch/config.php';
+}
+$configLoaded = false;
+if ($configFile !== '' && is_file($configFile) && !defined('K_SQLITE_PATH') && !defined('K_DB_TABLES_PREFIX')) {
+    if (!defined('K_COUCH_DIR')) {
+        define('K_COUCH_DIR', str_replace('\\', '/', $rootDir) . '/couch/');
+    }
+    (static function (string $file): void {
+        require_once $file;
+    })($configFile);
+    $configLoaded = true;
+}
+
+$configValue = static function (string $constant): ?string {
+    if (!defined($constant)) {
+        return null;
+    }
+    $value = constant($constant);
+
+    return is_scalar($value) ? (string) $value : null;
+};
+
+$defaultDb = $configValue('K_SQLITE_PATH') ?: $rootDir . '/storage/database/couch.sqlite';
+$defaultContent = $configValue('K_CONTENT_DIR') ?: $rootDir . '/content';
+$defaultPrefix = $configValue('K_DB_TABLES_PREFIX') ?? '';
+$gmtOffsetSeconds = (int) round(((float) ($configValue('K_GMT_OFFSET') ?? '0')) * 3600);
+
+/** Current time in the site's configured timezone (K_GMT_OFFSET), the clock legacy dates are stored in. */
+$siteNow = static fn(): string => gmdate('Y-m-d H:i:s', time() + $gmtOffsetSeconds);
+
+$app = new Application('CouchCMS CLI', Version::COUCH_VERSION);
+
+$stderr = static fn(OutputInterface $output): OutputInterface => $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
+
+$addStorageOptions = static function (Command $command) use ($defaultDb, $defaultContent, $defaultPrefix): Command {
+    return $command
+        ->addOption('db', null, InputOption::VALUE_REQUIRED, 'SQLite database path (default: K_SQLITE_PATH from couch/config.php)', $defaultDb)
+        ->addOption('content', null, InputOption::VALUE_REQUIRED, 'Content directory (default: K_CONTENT_DIR from couch/config.php)', $defaultContent)
+        ->addOption('prefix', null, InputOption::VALUE_REQUIRED, 'Table prefix (default: K_DB_TABLES_PREFIX from couch/config.php)', $defaultPrefix);
+};
+
+/**
+ * Files written by the CLI belong to the CLI user. If the website runs as somebody else it may not be able
+ * to write to them afterwards, so say so instead of failing later during a page save.
+ */
+$warnOwnership = static function (OutputInterface $output, string ...$directories) use ($stderr): void {
+    if (!function_exists('posix_geteuid')) {
+        return;
+    }
+    $euid = posix_geteuid();
+    $err = $stderr($output);
+    $hint = 'Run this command as the web server user (e.g. "sudo -u www-data php bin/couch ..."), or put both users into '
+        . 'one group and use "umask 007": directories are created 0770 and files 0660, narrowed by the umask.';
+
+    if ($euid === 0) {
+        $err->writeln('<comment>Warning: running as root. Files created now will be owned by root and the web server '
+            . 'will not be able to write to them. ' . $hint . '</comment>');
+
+        return;
+    }
+
+    foreach (array_unique($directories) as $directory) {
+        if (!is_dir($directory)) {
+            continue; // created by this run
+        }
+        $owner = @fileowner($directory);
+        if ($owner !== false && $owner !== $euid) {
+            $err->writeln(sprintf(
+                '<comment>Warning: %s is owned by uid %d, but this command runs as uid %d. Files created now may not be '
+                . 'writable by the web server (page saves would then fail). %s</comment>',
+                $directory,
+                $owner,
+                $euid,
+                $hint,
+            ));
+        }
+    }
+};
+
+/**
+ * @return array{conn: SqliteConnection, bridge: LegacyDatabaseBridge, files: ContentFileStore, index: SqliteIndexRepository, sync: ContentSyncService, prefix: string, db: string, content: string}
+ */
+$makeContext = static function (InputInterface $input, OutputInterface $output) use ($warnOwnership): array {
+    $dbPath = (string) $input->getOption('db');
+    $contentDir = rtrim((string) $input->getOption('content'), '/\\');
+    $prefix = (string) $input->getOption('prefix');
+    if ($dbPath === '' || $contentDir === '') {
+        throw new InvalidArgumentException('The --db and --content options must not be empty.');
+    }
+    if (preg_match('/^[A-Za-z0-9_]*$/', $prefix) !== 1) {
+        throw new InvalidArgumentException('Invalid table prefix: only letters, digits and "_" are allowed.');
+    }
+
+    $warnOwnership($output, dirname($dbPath), $contentDir);
+
+    $conn = new SqliteConnection($dbPath);
+    $bridge = new LegacyDatabaseBridge($dbPath, $conn);
+    $fileStore = new ContentFileStore($contentDir);
+    $indexRepo = new SqliteIndexRepository($conn);
+
+    return [
+        'conn' => $conn,
+        'bridge' => $bridge,
+        'files' => $fileStore,
+        'index' => $indexRepo,
+        'sync' => new ContentSyncService($fileStore, $indexRepo),
+        'prefix' => $prefix,
+        'db' => $dbPath,
+        'content' => $contentDir,
+    ];
+};
+
+$questionHelper = static function () use ($app): QuestionHelper {
+    $helper = $app->getHelperSet()->get('question');
+    if (!$helper instanceof QuestionHelper) {
+        throw new RuntimeException('Question helper is not available.');
+    }
+
+    return $helper;
+};
+
+$isInteractive = static fn(InputInterface $input): bool => $input->isInteractive() && defined('STDIN') && stream_isatty(STDIN);
+
+/**
+ * Destructive commands need --force, or an explicit "yes" on a terminal.
+ */
+$confirmDestructive = static function (InputInterface $input, OutputInterface $output, string $what) use ($questionHelper, $isInteractive, $stderr): bool {
+    if ($input->getOption('force')) {
+        return true;
+    }
+    if ($isInteractive($input)) {
+        return (bool) $questionHelper()->ask($input, $output, new ConfirmationQuestion($what . ' Continue? [y/N] ', false));
+    }
+    $stderr($output)->writeln('<error>' . $what . ' Refusing to continue without --force.</error>');
+
+    return false;
+};
+
+/**
+ * A secret is taken from (in this order) the value given on the command line, an environment variable,
+ * a hidden prompt when run on a terminal ($prompt), or one line on STDIN ($stdin). Returns null when none
+ * of them yields a value. $repeat asks twice (for passwords that are being set).
+ */
+$readSecret = static function (InputInterface $input, OutputInterface $output, ?string $given, string $envName, string $label, bool $prompt, bool $stdin, bool $repeat) use ($questionHelper, $isInteractive): ?string {
+    if ($given !== null && $given !== '') {
+        return $given;
+    }
+    $env = getenv($envName);
+    if (is_string($env) && $env !== '') {
+        return $env;
+    }
+    if ($prompt && $isInteractive($input)) {
+        $first = $questionHelper()->ask($input, $output, new Question($label . ': ')->setHidden(true)->setHiddenFallback(false));
+        if (!is_string($first) || $first === '') {
+            return null;
+        }
+        if ($repeat) {
+            $again = $questionHelper()->ask($input, $output, new Question($label . ' (repeat): ')->setHidden(true)->setHiddenFallback(false));
+            if ($first !== $again) {
+                throw new RuntimeException('The two entries do not match.');
+            }
+        }
+
+        return $first;
+    }
+    if (!$stdin || !defined('STDIN') || stream_isatty(STDIN)) {
+        return null;
+    }
+    $line = fgets(STDIN);
+    $line = $line === false ? '' : rtrim($line, "\r\n");
+
+    return $line === '' ? null : $line;
+};
+
+$printWarnings = static function (OutputInterface $output, array $warnings) use ($stderr): void {
+    $err = $stderr($output);
+    foreach ($warnings as $warning) {
+        $err->writeln('<comment>Warning: ' . (string) $warning . '</comment>');
+    }
+};
+
+$quoteIdentifier = static fn(string $name): string => '"' . str_replace('"', '""', $name) . '"';
+
+$prefixedLegacyTables = static fn(string $prefix): array => array_map(
+    static fn(string $table): string => $prefix . $table,
+    MysqlToHybridMigrator::legacyTables(),
+);
+
+// 1. install
+$addStorageOptions($app->register('install'))
+    ->setDescription('Initialize hybrid SQLite WAL database schema and create super-admin account')
+    ->setHelp('The admin password is taken from --admin-password or, better, from the COUCH_ADMIN_PASSWORD environment '
+        . 'variable (command line arguments are visible in the process list). Without either a random one is generated.')
+    ->addOption('admin-user', null, InputOption::VALUE_REQUIRED, 'Admin username', 'admin')
+    ->addOption('admin-email', null, InputOption::VALUE_REQUIRED, 'Admin email', 'admin@localhost.localdomain')
+    ->addOption('admin-password', null, InputOption::VALUE_REQUIRED, 'Admin password (prefer the COUCH_ADMIN_PASSWORD environment variable)')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext, $readSecret, $quoteIdentifier, $siteNow): int {
+        $ctx = $makeContext($input, $output);
+        $prefix = $ctx['prefix'];
+
+        $ctx['bridge']->installLegacySchema($prefix);
+
+        $username = trim((string) $input->getOption('admin-user'));
+        $email = trim((string) $input->getOption('admin-email'));
+        if ($username === '' || $email === '') {
+            $output->writeln('<error>Admin username and email must not be empty.</error>');
+
+            return Command::FAILURE;
+        }
+
+        $settingsTable = $quoteIdentifier($prefix . 'couch_settings');
+        $usersTable = $quoteIdentifier($prefix . 'couch_users');
+        $givenPassword = $input->getOption('admin-password');
+        $now = $siteNow();
+
+        $generated = $ctx['conn']->transaction(static function (PDO $p) use ($input, $output, $readSecret, $givenPassword, $settingsTable, $usersTable, $username, $email, $now): ?string {
+            $p->prepare("INSERT OR IGNORE INTO {$settingsTable} (k_key, k_value) VALUES ('k_couch_version', :v)")
+                ->execute([':v' => Version::LEGACY_SCHEMA_VERSION]);
+
+            $stmt = $p->prepare("SELECT id FROM {$usersTable} WHERE LOWER(name) = LOWER(:n) OR LOWER(email) = LOWER(:em)");
+            $stmt->execute([':n' => $username, ':em' => $email]);
+            if ($stmt->fetchColumn() !== false) {
+                return null; // account exists already: leave it (and its password) alone
+            }
+
+            $password = $readSecret($input, $output, is_string($givenPassword) ? $givenPassword : null, 'COUCH_ADMIN_PASSWORD', 'Admin password', false, false, false);
+            $generated = '';
+            if ($password === null) {
+                $password = $generated = bin2hex(random_bytes(12));
+            }
+
+            $p->prepare(
+                "INSERT INTO {$usersTable} (name, title, password, email, activation_key, password_reset_key, registration_date, access_level, disabled, system, last_failed, failed_logins)"
+                . " VALUES (:n, :t, :pw, :em, '', '', :dt, 10, 0, 1, 0, 0)",
+            )->execute([':n' => $username, ':t' => $username, ':pw' => new PasswordHasher()->hash($password), ':em' => $email, ':dt' => $now]);
+
+            return $generated;
+        });
+
+        if ($generated === null) {
+            $output->writeln('<comment>An account named "' . $username . '" (or using that email) exists already; it was left unchanged.</comment>');
+        } elseif ($generated !== '') {
+            $output->writeln('<comment>Generated admin password: ' . $generated . '</comment>');
+        }
+
+        $output->writeln('<info>CouchCMS hybrid storage initialized cleanly at ' . $ctx['db'] . '</info>');
+
+        return Command::SUCCESS;
+    });
+
+// 2. migrate:mysql-to-flatfile
+$addStorageOptions($app->register('migrate:mysql-to-flatfile'))
+    ->setDescription('Migrate a legacy MySQL/MariaDB CouchCMS database to content/ + SQLite WAL')
+    ->setHelp(<<<'HELP'
+        Copies the couch_* tables of a MySQL/MariaDB site into the SQLite database and regenerates content/.
+
+          * The source must be at CouchCMS <info>2.4</info> (the last upstream release). Upgrade older sites with upstream
+            CouchCMS 2.4 first (install it over the old site and log in to the admin panel once).
+          * The DSN must select the connection charset: <info>mysql:host=db;dbname=couch;charset=utf8mb4</info>.
+            When the DSN names no charset, ";charset=utf8mb4" is appended automatically.
+          * Everything in the target (users, pages, generated content/) is <comment>replaced</comment>. A target that already
+            holds users or pages is only overwritten with <info>--force</info>.
+          * The MySQL password is read from the COUCH_MYSQL_PASSWORD environment variable, from --password (visible
+            in the process list), or from a hidden prompt when run on a terminal. Otherwise it is empty.
+          * If the run is interrupted while content/ is written, complete it with <info>content:rebuild --force</info>
+            (the table copy itself is all-or-nothing).
+        HELP)
+    ->addOption('dsn', null, InputOption::VALUE_REQUIRED, 'MySQL PDO DSN, e.g. mysql:host=db;dbname=db;charset=utf8mb4 (the charset must be utf8mb4)')
+    ->addOption('user', null, InputOption::VALUE_REQUIRED, 'MySQL username', 'db')
+    ->addOption('password', null, InputOption::VALUE_REQUIRED, 'MySQL password (prefer the COUCH_MYSQL_PASSWORD environment variable)')
+    ->addOption('source-prefix', null, InputOption::VALUE_REQUIRED, 'Table prefix in the MySQL database (default: same as --prefix)')
+    ->addOption('force', 'f', InputOption::VALUE_NONE, 'Overwrite a target that already contains users or pages, without asking')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext, $readSecret, $confirmDestructive, $printWarnings, $quoteIdentifier): int {
+        $dsn = (string) ($input->getOption('dsn') ?? '');
+        if ($dsn === '') {
+            $output->writeln('<error>Missing required --dsn option.</error>');
+
+            return Command::FAILURE;
+        }
+        $isMysql = str_starts_with(strtolower($dsn), 'mysql:');
+        if ($isMysql && stripos($dsn, 'charset=') === false) {
+            $dsn = rtrim($dsn, ';') . ';charset=utf8mb4';
+            $output->writeln('<comment>The DSN names no charset; using charset=utf8mb4.</comment>');
+        }
+
+        $ctx = $makeContext($input, $output);
+        $prefix = $ctx['prefix'];
+        $sourcePrefix = $input->getOption('source-prefix');
+        $sourcePrefix = is_string($sourcePrefix) ? $sourcePrefix : $prefix;
+
+        $ctx['bridge']->installLegacySchema($prefix);
+        $pdo = $ctx['conn']->pdo();
+        $existing = (int) $pdo->query('SELECT COUNT(*) FROM ' . $quoteIdentifier($prefix . 'couch_users'))->fetchColumn()
+            + (int) $pdo->query('SELECT COUNT(*) FROM ' . $quoteIdentifier($prefix . 'couch_pages'))->fetchColumn();
+        if ($existing > 0 && !$confirmDestructive(
+            $input,
+            $output,
+            'The target database ' . $ctx['db'] . ' already contains users or pages. The migration replaces ALL users, pages and the generated content/ tree.',
+        )) {
+            return Command::FAILURE;
+        }
+
+        $givenPassword = $input->getOption('password');
+        $password = $isMysql
+            ? $readSecret($input, $output, is_string($givenPassword) ? $givenPassword : null, 'COUCH_MYSQL_PASSWORD', 'MySQL password', true, false, false)
+            : (is_string($givenPassword) ? $givenPassword : null);
+
+        $source = new PDO($dsn, (string) $input->getOption('user'), $password ?? '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+
+        $migrator = new MysqlToHybridMigrator($ctx['bridge'], $ctx['sync']);
+        try {
+            $stats = $migrator->migrateFromPdo($source, $sourcePrefix, true, $prefix);
+        } catch (RuntimeException | InvalidArgumentException $e) {
+            $output->writeln('<error>Migration aborted: ' . $e->getMessage() . '</error>');
+
+            return Command::FAILURE;
+        }
+
+        $printWarnings($output, $stats['warnings']);
+        $output->writeln(sprintf(
+            '<info>Migration complete:</info> %d templates, %d pages, %d users, %d comments, %d relations.',
+            $stats['templates'],
+            $stats['pages'],
+            $stats['users'],
+            $stats['comments'],
+            $stats['relations'],
+        ));
+
+        return Command::SUCCESS;
+    });
+
+// 3. index:sync & 4. index:rebuild
+$addStorageOptions($app->register('index:sync'))
+    ->setDescription('Incrementally synchronize content/ filesystem edits into SQLite & FTS5 indexes')
+    ->setHelp('Files that cannot be read are skipped and reported; the command then exits with a non-zero status.')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext, $printWarnings): int {
+        $ctx = $makeContext($input, $output);
+        $ctx['bridge']->installLegacySchema($ctx['prefix']);
+        $stats = $ctx['sync']->syncAll();
+        $printWarnings($output, $stats['warnings']);
+        $output->writeln(sprintf('<info>Sync complete:</info> %d indexed, %d unchanged, %d deleted.', $stats['indexed'], $stats['unchanged'], $stats['deleted']));
+
+        return $stats['warnings'] === [] ? Command::SUCCESS : Command::FAILURE;
+    });
+
+$addStorageOptions($app->register('index:rebuild'))
+    ->setDescription('Force rebuild of all SQLite & FTS5 search indexes from content/')
+    ->setHelp('Empties the page index and fills it again from the files in content/. Use content:rebuild instead to '
+        . 'regenerate content/ itself from the database.')
+    ->addOption('force', 'f', InputOption::VALUE_NONE, 'Do not ask for confirmation')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext, $confirmDestructive, $printWarnings): int {
+        $ctx = $makeContext($input, $output);
+        $ctx['bridge']->installLegacySchema($ctx['prefix']);
+        if (!$confirmDestructive($input, $output, 'This empties the page index of ' . $ctx['db'] . ' and rebuilds it from ' . $ctx['content'] . '.')) {
+            return Command::FAILURE;
+        }
+
+        // one transaction: readers keep seeing the old index until the new one is complete
+        $stats = $ctx['conn']->transaction(static function () use ($ctx): array {
+            $ctx['index']->purge();
+
+            return $ctx['sync']->syncAll();
+        });
+        $printWarnings($output, $stats['warnings']);
+        $output->writeln(sprintf('<info>Rebuild complete:</info> %d pages indexed.', $stats['indexed']));
+
+        return $stats['warnings'] === [] ? Command::SUCCESS : Command::FAILURE;
+    });
+
+// 5. content:rebuild
+$addStorageOptions($app->register('content:rebuild'))
+    ->setDescription('Regenerate content/ and the page index from the couch_* tables (the source of truth)')
+    ->setHelp('Removes every generated template directory below the content directory and the page index, then writes '
+        . 'them again from the couch_* tables. Use it after the tables were changed behind the back of the page-save '
+        . 'hooks (dump:import does it automatically), or to repair an interrupted migration. Manual edits made to files '
+        . 'in content/ are lost.')
+    ->addOption('force', 'f', InputOption::VALUE_NONE, 'Do not ask for confirmation')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext, $confirmDestructive, $printWarnings): int {
+        $ctx = $makeContext($input, $output);
+        if (!$confirmDestructive($input, $output, 'This deletes the generated template directories in ' . $ctx['content'] . ' and regenerates them from ' . $ctx['db'] . '.')) {
+            return Command::FAILURE;
+        }
+
+        $stats = new MysqlToHybridMigrator($ctx['bridge'], $ctx['sync'])->rebuildProjection($ctx['prefix']);
+        $printWarnings($output, $stats['warnings']);
+        $output->writeln(sprintf('<info>Content rebuilt:</info> %d templates, %d pages.', $stats['templates'], $stats['pages']));
+
+        return $stats['warnings'] === [] ? Command::SUCCESS : Command::FAILURE;
+    });
+
+// 6. dump:export
+$addStorageOptions($app->register('dump:export'))
+    ->setDescription('Export database state to a safe JSON snapshot file')
+    ->addArgument('file', InputArgument::REQUIRED, 'Destination JSON file path')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext, $prefixedLegacyTables): int {
+        $ctx = $makeContext($input, $output);
+        $file = (string) $input->getArgument('file');
+        $payload = [
+            'version' => Version::COUCH_VERSION,
+            'exported_at' => gmdate('c'),
+            'prefix' => $ctx['prefix'],
+            'tables' => $ctx['bridge']->exportTables($prefixedLegacyTables($ctx['prefix'])),
+        ];
+        $json = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+
+        // the snapshot contains password hashes: keep it private to the user who made it
+        if (!is_file($file) && @touch($file)) {
+            @chmod($file, 0o600);
+        }
+        if (file_put_contents($file, $json) === false) {
+            $output->writeln('<error>Unable to write ' . $file . '</error>');
+
+            return Command::FAILURE;
+        }
+        $output->writeln('<info>Snapshot exported to ' . $file . '</info>');
+
+        return Command::SUCCESS;
+    });
+
+// 7. dump:import
+$addStorageOptions($app->register('dump:import'))
+    ->setDescription('Restore database state atomically from a JSON snapshot file')
+    ->setHelp('Replaces the couch_* tables with the rows of the snapshot (all-or-nothing) and then regenerates content/ and '
+        . 'the page index from them, exactly like content:rebuild.')
+    ->addArgument('file', InputArgument::REQUIRED, 'Source JSON file path')
+    ->addOption('force', 'f', InputOption::VALUE_NONE, 'Do not ask for confirmation')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext, $confirmDestructive, $printWarnings, $prefixedLegacyTables): int {
+        $ctx = $makeContext($input, $output);
+        $raw = @file_get_contents((string) $input->getArgument('file'));
+        if ($raw === false) {
+            $output->writeln('<error>Unable to read dump file.</error>');
+
+            return Command::FAILURE;
+        }
+        try {
+            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            $output->writeln('<error>Invalid snapshot file: ' . $e->getMessage() . '</error>');
+
+            return Command::FAILURE;
+        }
+        if (!is_array($decoded) || !is_array($decoded['tables'] ?? null)) {
+            $output->writeln('<error>Invalid snapshot format.</error>');
+
+            return Command::FAILURE;
+        }
+
+        // Only the known legacy tables are restored, under the prefix this installation uses.
+        $dumpPrefix = is_string($decoded['prefix'] ?? null) ? $decoded['prefix'] : $ctx['prefix'];
+        $allowed = array_combine(
+            array_map(static fn(string $table): string => $dumpPrefix . $table, MysqlToHybridMigrator::legacyTables()),
+            $prefixedLegacyTables($ctx['prefix']),
+        );
+        $snapshot = [];
+        foreach ($decoded['tables'] as $table => $rows) {
+            $target = $allowed[(string) $table] ?? null;
+            if ($target === null || !is_array($rows)) {
+                $printWarnings($output, ['Table "' . (string) $table . '" of the snapshot is not a CouchCMS table; ignored.']);
+                continue;
+            }
+            $snapshot[$target] = [];
+            foreach ($rows as $row) {
+                if (!is_array($row)) {
+                    $output->writeln('<error>Invalid snapshot format: table "' . (string) $table . '" holds a row that is not an object.</error>');
+
+                    return Command::FAILURE;
+                }
+                $snapshot[$target][] = $row;
+            }
+        }
+        if ($snapshot === []) {
+            $output->writeln('<error>The snapshot holds no CouchCMS tables.</error>');
+
+            return Command::FAILURE;
+        }
+
+        if (!$confirmDestructive(
+            $input,
+            $output,
+            'This replaces the tables ' . implode(', ', array_keys($snapshot)) . ' in ' . $ctx['db'] . ' and regenerates ' . $ctx['content'] . '.',
+        )) {
+            return Command::FAILURE;
+        }
+
+        $ctx['bridge']->installLegacySchema($ctx['prefix']);
+        $ctx['bridge']->restoreTables($snapshot);
+        $output->writeln('<info>Snapshot restored atomically.</info>');
+
+        // the restore bypasses the page-save hooks: bring content/ and the index in line with the tables
+        $stats = new MysqlToHybridMigrator($ctx['bridge'], $ctx['sync'])->rebuildProjection($ctx['prefix']);
+        $printWarnings($output, $stats['warnings']);
+        $output->writeln(sprintf('<info>Content rebuilt:</info> %d templates, %d pages.', $stats['templates'], $stats['pages']));
+
+        return $stats['warnings'] === [] ? Command::SUCCESS : Command::FAILURE;
+    });
+
+// 8. user:create
+$addStorageOptions($app->register('user:create'))
+    ->setDescription('Create a CMS user with Argon2id password hashing')
+    ->setHelp('The password is read from the COUCH_USER_PASSWORD environment variable, from a hidden prompt when run on a '
+        . 'terminal, or from the first line of STDIN (e.g. "printf %s "$PW" | bin/couch user:create name mail"). Passing it '
+        . 'as third argument still works but exposes it in the process list and the shell history.')
+    ->addArgument('username', InputArgument::REQUIRED, 'Username (lower-case letters, digits, "-" and "_"; at least 4 characters)')
+    ->addArgument('email', InputArgument::REQUIRED, 'Email address')
+    ->addArgument('password', InputArgument::OPTIONAL, 'Plaintext password (discouraged: visible in the process list)')
+    ->addOption('level', null, InputOption::VALUE_REQUIRED, 'Access level (10=superadmin, 7=admin, 4=special user, 2=user)', '7')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext, $readSecret, $quoteIdentifier, $siteNow, $stderr): int {
+        $ctx = $makeContext($input, $output);
+        $prefix = $ctx['prefix'];
+        $ctx['bridge']->installLegacySchema($prefix);
+        $pdo = $ctx['conn']->pdo();
+        $usersTable = $quoteIdentifier($prefix . 'couch_users');
+        $fail = static function (string $message) use ($output): int {
+            $output->writeln('<error>' . $message . '</error>');
+
+            return Command::FAILURE;
+        };
+
+        $username = trim((string) $input->getArgument('username'));
+        $email = trim((string) $input->getArgument('email'));
+        if (preg_match('/^[0-9a-z_-]{4,255}$/', $username) !== 1) {
+            return $fail('Invalid username: use at least 4 lower-case letters, digits, "-" or "_".');
+        }
+        if (preg_match('/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,10}$/i', $email) !== 1) {
+            return $fail('Invalid email address.');
+        }
+
+        // the level must be one the CMS knows; it is never rounded to a neighbouring one
+        $rawLevel = (string) $input->getOption('level');
+        $knownLevels = [];
+        $levelStmt = $pdo->query('SELECT k_level FROM ' . $quoteIdentifier($prefix . 'couch_levels') . ' WHERE COALESCE(disabled, 0) = 0');
+        foreach ($levelStmt !== false ? $levelStmt->fetchAll(PDO::FETCH_COLUMN) : [] as $knownLevel) {
+            if (is_numeric($knownLevel) && (int) $knownLevel > 0) {
+                $knownLevels[] = (int) $knownLevel;
+            }
+        }
+        if ($knownLevels === []) {
+            $knownLevels = array_values(array_filter(array_map(static fn(AccessLevel $l): int => $l->value, AccessLevel::cases())));
+        }
+        sort($knownLevels);
+        if (preg_match('/^\d+$/', $rawLevel) !== 1 || !in_array((int) $rawLevel, $knownLevels, true)) {
+            return $fail('Invalid access level "' . $rawLevel . '". Known levels: ' . implode(', ', $knownLevels) . '.');
+        }
+        $level = (int) $rawLevel;
+
+        $dupes = $pdo->prepare("SELECT name, email FROM {$usersTable} WHERE LOWER(name) = LOWER(:n) OR LOWER(email) = LOWER(:em)");
+        $dupes->execute([':n' => $username, ':em' => $email]);
+        $dupe = $dupes->fetch(PDO::FETCH_ASSOC);
+        $dupes->closeCursor();
+        if (is_array($dupe)) {
+            return $fail(strcasecmp((string) $dupe['name'], $username) === 0
+                ? 'A user named "' . $username . '" exists already.'
+                : 'The email address "' . $email . '" is already used by user "' . (string) $dupe['name'] . '".');
+        }
+
+        $argPassword = $input->getArgument('password');
+        if (is_string($argPassword) && $argPassword !== '') {
+            $stderr($output)->writeln('<comment>Warning: a password given as argument is visible in the process list and the shell '
+                . 'history. Prefer COUCH_USER_PASSWORD, the prompt or STDIN.</comment>');
+        }
+        try {
+            $password = $readSecret($input, $output, is_string($argPassword) ? $argPassword : null, 'COUCH_USER_PASSWORD', 'Password for ' . $username, true, true, true);
+        } catch (RuntimeException $e) {
+            return $fail($e->getMessage());
+        }
+        if ($password === null) {
+            return $fail('No password given: set COUCH_USER_PASSWORD, pipe it on STDIN or run the command on a terminal.');
+        }
+
+        $now = $siteNow();
+        $created = $ctx['conn']->transaction(static function (PDO $p) use ($usersTable, $username, $email, $password, $level, $now): bool {
+            // checked again inside the write transaction: two concurrent runs cannot both insert
+            $check = $p->prepare("SELECT 1 FROM {$usersTable} WHERE LOWER(name) = LOWER(:n) OR LOWER(email) = LOWER(:em)");
+            $check->execute([':n' => $username, ':em' => $email]);
+            $exists = $check->fetchColumn() !== false;
+            $check->closeCursor();
+            if ($exists) {
+                return false;
+            }
+
+            $p->prepare(
+                "INSERT INTO {$usersTable} (name, title, password, email, activation_key, password_reset_key, registration_date, access_level, disabled, system, last_failed, failed_logins)"
+                . " VALUES (:n, :t, :pw, :em, '', '', :dt, :lvl, 0, 0, 0, 0)",
+            )->execute([':n' => $username, ':t' => $username, ':pw' => new PasswordHasher()->hash($password), ':em' => $email, ':dt' => $now, ':lvl' => $level]);
+
+            return true;
+        });
+        if (!$created) {
+            return $fail('A user with that name or email address exists already.');
+        }
+
+        $output->writeln('<info>Created user ' . $username . ' (level ' . $level . ').</info>');
+
+        return Command::SUCCESS;
+    });
+
+// 9. export:static
+$addStorageOptions($app->register('export:static'))
+    ->setDescription('Export public pages and a client-side JSON search index into a static bundle')
+    ->setHelp('Only what an anonymous visitor may see is exported: published pages (no drafts, no future publish dates) of '
+        . 'regular templates. Hidden or non-executable templates, templates and pages that require a login (including the '
+        . 'level inherited from the template or folder) are skipped. Plain-text fields are HTML-escaped; richtext fields are '
+        . 'written as stored. Pages exported by an earlier run that are no longer public are removed from the output directory.')
+    ->addArgument('out', InputArgument::OPTIONAL, 'Output directory', $rootDir . '/public/static')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($makeContext, $printWarnings, $siteNow): int {
+        $outDir = rtrim((string) $input->getArgument('out'), '/');
+        if ($outDir === '' || (!is_dir($outDir) && !@mkdir($outDir, 0o755, true))) {
+            $output->writeln('<error>Unable to create static output directory.</error>');
+
+            return Command::FAILURE;
+        }
+
+        $ctx = $makeContext($input, $output);
+        $fileStore = $ctx['files'];
+        $ctx['bridge']->installLegacySchema($ctx['prefix']);
+        $warnings = $ctx['sync']->syncAll()['warnings'];
+
+        $esc = static fn(string $text): string => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $anonymous = AccessLevel::Anonymous->value;
+        $now = $siteNow();
+        $searchItems = [];
+        $written = [];
+        $count = 0;
+        $skippedTemplates = [];
+
+        $scanWarnings = [];
+        foreach ($fileStore->scanTemplates($scanWarnings) as $tpl => $info) {
+            $tpl = (string) $tpl;
+            $schema = $info['schema'];
+            // without a readable schema it is unknown whether the template is public: do not export it
+            if (!$schema instanceof TemplateSchema || !$schema->isPubliclyListable() || $schema->requiredLevel > $anonymous) {
+                $skippedTemplates[] = $tpl;
+                continue;
+            }
+
+            $tplSegment = $fileStore->encodeSegment($tpl);
+            $tplOutDir = $outDir . '/' . $tplSegment;
+            $offset = 0;
+            $pageSize = 500;
+
+            do {
+                $res = $ctx['index']->queryPages($tpl, $anonymous, null, [], 'id', 'ASC', $pageSize, $offset);
+                $offset += $pageSize;
+
+                foreach ($res['rows'] as $row) {
+                    $slug = (string) ($row['slug'] ?? '');
+                    $publishDate = is_string($row['publish_date'] ?? null) ? $row['publish_date'] : '';
+                    if ($slug === '' || $publishDate === '' || $publishDate === '0000-00-00 00:00:00' || $publishDate > $now) {
+                        continue; // unpublished, or scheduled for the future
+                    }
+
+                    $page = $fileStore->loadPage($tpl, $slug);
+                    if ($page === null || !$page->isPublished || $page->requiredLevel > $anonymous) {
+                        continue;
+                    }
+
+                    $body = '';
+                    foreach ($page->fields as $fname => $fval) {
+                        if (!is_scalar($fval) || is_bool($fval)) {
+                            continue;
+                        }
+                        $type = $schema->getField($fname)?->type;
+                        if ($type === FieldType::Password || $type === FieldType::Hidden) {
+                            continue;
+                        }
+                        // only richtext is stored as (sanitized) markup; everything else is plain text
+                        $html = $type === FieldType::Richtext ? (string) $fval : nl2br($esc((string) $fval), false);
+                        $body .= '<section data-field="' . $esc($fname) . '">' . $html . "</section>\n";
+                    }
+
+                    $html = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>"
+                        . $esc($page->title)
+                        . "</title></head><body><h1>"
+                        . $esc($page->title)
+                        . "</h1>\n{$body}</body></html>\n";
+
+                    if (!is_dir($tplOutDir) && !@mkdir($tplOutDir, 0o755, true) && !is_dir($tplOutDir)) {
+                        $output->writeln('<error>Unable to create ' . $tplOutDir . '</error>');
+
+                        return Command::FAILURE;
+                    }
+                    $relative = $tplSegment . '/' . $fileStore->encodeSegment($slug) . '.html';
+                    if (file_put_contents($outDir . '/' . $relative, $html) === false) {
+                        $output->writeln('<error>Unable to write ' . $outDir . '/' . $relative . '</error>');
+
+                        return Command::FAILURE;
+                    }
+                    $written['/' . $relative] = true;
+                    $searchItems[] = [
+                        'template' => $tpl,
+                        'slug' => $slug,
+                        'title' => $page->title,
+                        'url' => '/' . $relative,
+                    ];
+                    ++$count;
+                }
+            } while (count($res['rows']) === $pageSize);
+        }
+
+        // Remove pages a previous export wrote that are not public any more (deleted, unpublished, protected).
+        $indexFile = $outDir . '/search-index.json';
+        $removed = 0;
+        if (is_file($indexFile)) {
+            $previous = json_decode((string) file_get_contents($indexFile), true);
+            $guard = new PathGuard();
+            foreach (is_array($previous) ? $previous : [] as $item) {
+                $url = is_array($item) && is_string($item['url'] ?? null) ? $item['url'] : '';
+                if ($url === '' || isset($written[$url]) || !str_ends_with($url, '.html')) {
+                    continue;
+                }
+                $stale = $guard->confine($outDir, ltrim($url, '/'), true);
+                if ($stale !== null && is_file($stale) && @unlink($stale)) {
+                    ++$removed;
+                }
+            }
+        }
+
+        file_put_contents($indexFile, json_encode($searchItems, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
+
+        $printWarnings($output, $warnings);
+        if ($skippedTemplates !== [] && $output->isVerbose()) {
+            $output->writeln('Skipped non-public templates: ' . implode(', ', $skippedTemplates));
+        }
+        $output->writeln(sprintf(
+            '<info>Exported %d static pages and search-index.json to %s</info>%s',
+            $count,
+            $outDir,
+            $removed > 0 ? sprintf(' (%d stale page(s) removed)', $removed) : '',
+        ));
+
+        return $warnings === [] ? Command::SUCCESS : Command::FAILURE;
+    });
+
+$app->run();

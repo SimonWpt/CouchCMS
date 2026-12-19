@@ -99,15 +99,16 @@
 
             $score = 0;
 
-            // query stopforumspam.com
+            // query stopforumspam.org over HTTPS using JSON
             $username = trim( $username );
             $email = trim( $email );
-            $url = 'http://www.stopforumspam.com/api?ip='.urlencode( $ip );
+            $url = 'https://api.stopforumspam.org/api?ip='.urlencode( $ip );
             if( strlen($username) ) $url .= '&username=' . urlencode( $username );
             $url .= '&email=' . urlencode( $email );
-            $url .= '&f=serial';
+            $url .= '&f=json';
 
-            $res = @unserialize( $FUNCS->file_get_contents($url) );
+            $raw = $FUNCS->file_get_contents($url);
+            $res = is_string($raw) ? json_decode($raw, true) : null;
 
             if( is_array($res) && $res['success'] ){
 
