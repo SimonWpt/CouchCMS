@@ -13,6 +13,15 @@ use PDO;
 
 final readonly class SqliteIndexRepository
 {
+    /**
+     * Pages store their effective level (template and folder levels folded in), but the template level can
+     * change without any page being saved again. The level in templates_meta is therefore enforced as well.
+     * (The CAST matters: parameters are bound as text, and without column affinity on the left-hand side
+     * SQLite would order every integer before every text value.)
+     */
+    private const string TEMPLATE_LEVEL_GUARD
+        = 'COALESCE((SELECT m.access_level FROM templates_meta m WHERE m.name = p.template_name), 0) <= CAST(:viewer_level_tpl AS INTEGER)';
+
     public function __construct(
         private SqliteConnection $connection,
     ) {}
@@ -63,7 +72,7 @@ final readonly class SqliteIndexRepository
                 ':gallery' => $schema->gallery ? 1 : 0,
                 ':has_globals' => $schema->hasGlobals ? 1 : 0,
                 ':hidden' => $schema->hidden ? 1 : 0,
-                ':access_level' => $schema->accessLevel->value,
+                ':access_level' => $schema->requiredLevel,
                 ':sort_order' => $schema->order,
                 ':schema_hash' => $schemaHash,
             ]);
@@ -77,6 +86,21 @@ final readonly class SqliteIndexRepository
         string $fileHash,
     ): void {
         $this->connection->transaction(static function (PDO $pdo) use ($page, $schema, $fileMtime, $fileHash): void {
+            // A different id may still hold this (template, slug) pair: a row left behind by a rename or by a
+            // page that was removed without the index noticing. Page names are unique per template in the
+            // legacy tables, so that row is stale and must go, or UNIQUE(template_name, slug) rejects the upsert.
+            $stale = $pdo->prepare('SELECT id FROM pages_index WHERE template_name = :tpl AND slug = :slug AND id <> :id');
+            $stale->execute([':tpl' => $page->templateName, ':slug' => $page->slug, ':id' => $page->id]);
+            $staleIds = [];
+            while (($staleId = $stale->fetchColumn()) !== false) {
+                if (is_numeric($staleId)) {
+                    $staleIds[] = (int) $staleId;
+                }
+            }
+            foreach ($staleIds as $staleId) {
+                self::deleteRowsForPage($pdo, $staleId);
+            }
+
             $stmt = $pdo->prepare(<<<'SQL'
                 INSERT INTO pages_index (
                     id, template_name, slug, title, status, access_level, folder_path,
@@ -110,7 +134,7 @@ final readonly class SqliteIndexRepository
                 ':slug' => $page->slug,
                 ':title' => $page->title,
                 ':status' => $page->status->value,
-                ':access_level' => $page->accessLevel->value,
+                ':access_level' => $page->requiredLevel,
                 ':folder_path' => $page->folderPath,
                 ':parent_id' => $page->parentId,
                 ':is_master' => $page->isMaster ? 1 : 0,
@@ -133,7 +157,7 @@ final readonly class SqliteIndexRepository
             foreach ($page->fields as $fieldName => $rawValue) {
                 $strValue = is_scalar($rawValue)
                     ? (string) $rawValue
-                    : json_encode($rawValue, JSON_THROW_ON_ERROR);
+                    : (string) json_encode($rawValue, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
 
                 $def = $schema?->getField($fieldName);
                 $isNumeric = ($def instanceof \CouchCMS\Domain\FieldDefinition && in_array($def->searchType, ['integer', 'decimal'], true))
@@ -172,17 +196,109 @@ final readonly class SqliteIndexRepository
         });
     }
 
-    public function deletePageByKey(string $templateName, string $slug): void
+    /**
+     * Removes the index row stored under (template, slug). When $onlyId is given the row is left alone
+     * unless it belongs to that page id.
+     */
+    public function deletePageByKey(string $templateName, string $slug, ?int $onlyId = null): void
     {
-        $this->connection->transaction(static function (PDO $pdo) use ($templateName, $slug): void {
+        $this->connection->transaction(static function (PDO $pdo) use ($templateName, $slug, $onlyId): void {
             $find = $pdo->prepare('SELECT id FROM pages_index WHERE template_name = :tpl AND slug = :slug');
             $find->execute([':tpl' => $templateName, ':slug' => $slug]);
 
             $id = $find->fetchColumn();
-            if (is_numeric($id)) {
-                $pid = (int) $id;
-                $pdo->prepare('DELETE FROM pages_fts WHERE page_id = :pid')->execute([':pid' => $pid]);
-                $pdo->prepare('DELETE FROM pages_index WHERE id = :pid')->execute([':pid' => $pid]);
+            $find->closeCursor();
+            if (is_numeric($id) && ($onlyId === null || (int) $id === $onlyId)) {
+                self::deleteRowsForPage($pdo, (int) $id);
+            }
+        });
+    }
+
+    public function deletePageById(int $pageId): void
+    {
+        $this->connection->transaction(static function (PDO $pdo) use ($pageId): void {
+            self::deleteRowsForPage($pdo, $pageId);
+        });
+    }
+
+    /**
+     * Where the index currently stores the given page id (null when it is not indexed).
+     *
+     * @return array{template: string, slug: string}|null
+     */
+    #[NoDiscard]
+    public function findPageLocationById(int $pageId): ?array
+    {
+        $stmt = $this->connection->pdo()->prepare('SELECT template_name, slug FROM pages_index WHERE id = :id');
+        $stmt->execute([':id' => $pageId]);
+        $row = $stmt->fetch();
+        $stmt->closeCursor();
+
+        if (!is_array($row) || !is_string($row['template_name'] ?? null) || !is_string($row['slug'] ?? null)) {
+            return null;
+        }
+
+        return ['template' => $row['template_name'], 'slug' => $row['slug']];
+    }
+
+    /**
+     * Template names that have index rows or schema metadata.
+     *
+     * @return list<string>
+     */
+    #[NoDiscard]
+    public function listIndexedTemplates(): array
+    {
+        $stmt = $this->connection->pdo()->query(
+            'SELECT template_name AS name FROM pages_index UNION SELECT name FROM templates_meta ORDER BY 1',
+        );
+
+        $names = [];
+        if ($stmt !== false) {
+            while (($name = $stmt->fetchColumn()) !== false) {
+                if (is_string($name)) {
+                    $names[] = $name;
+                }
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * Drops every index row and the schema metadata of one template. Returns the number of pages removed.
+     */
+    public function deleteTemplate(string $templateName): int
+    {
+        return $this->connection->transaction(static function (PDO $pdo) use ($templateName): int {
+            $count = $pdo->prepare('SELECT COUNT(*) FROM pages_index WHERE template_name = :tpl');
+            $count->execute([':tpl' => $templateName]);
+            $removed = (int) $count->fetchColumn();
+            $count->closeCursor();
+
+            $in = '(SELECT id FROM pages_index WHERE template_name = :tpl)';
+            $pdo->prepare('DELETE FROM pages_fts WHERE page_id IN ' . $in)->execute([':tpl' => $templateName]);
+            $pdo->prepare('DELETE FROM field_index_text WHERE page_id IN ' . $in)->execute([':tpl' => $templateName]);
+            $pdo->prepare('DELETE FROM field_index_numeric WHERE page_id IN ' . $in)->execute([':tpl' => $templateName]);
+            $pdo->prepare('DELETE FROM pages_index WHERE template_name = :tpl')->execute([':tpl' => $templateName]);
+            $pdo->prepare('DELETE FROM templates_meta WHERE name = :tpl')->execute([':tpl' => $templateName]);
+
+            return $removed;
+        });
+    }
+
+    /**
+     * Empties the page projection (index rows, field indexes, FTS and schema metadata).
+     */
+    public function purge(bool $includeSchemaMeta = true): void
+    {
+        $this->connection->transaction(static function (PDO $pdo) use ($includeSchemaMeta): void {
+            $pdo->exec('DELETE FROM pages_fts');
+            $pdo->exec('DELETE FROM field_index_text');
+            $pdo->exec('DELETE FROM field_index_numeric');
+            $pdo->exec('DELETE FROM pages_index');
+            if ($includeSchemaMeta) {
+                $pdo->exec('DELETE FROM templates_meta');
             }
         });
     }
@@ -231,10 +347,11 @@ final readonly class SqliteIndexRepository
         bool $includeDrafts = false,
     ): array {
         $pdo = $this->connection->pdo();
-        $where = ['p.template_name = :tpl', 'p.access_level <= :viewer_level'];
+        $where = ['p.template_name = :tpl', 'p.access_level <= :viewer_level', self::TEMPLATE_LEVEL_GUARD];
         $params = [
             ':tpl' => $templateName,
             ':viewer_level' => $viewerAccessLevel,
+            ':viewer_level_tpl' => $viewerAccessLevel,
         ];
 
         if (!$includeDrafts) {
@@ -333,11 +450,12 @@ final readonly class SqliteIndexRepository
         }
 
         $pdo = $this->connection->pdo();
-        $where = ['pages_fts MATCH :q', 'p.status = :status', 'p.access_level <= :viewer_level'];
+        $where = ['pages_fts MATCH :q', 'p.status = :status', 'p.access_level <= :viewer_level', self::TEMPLATE_LEVEL_GUARD];
         $params = [
             ':q' => $matchQuery,
             ':status' => PageStatus::Published->value,
             ':viewer_level' => $viewerAccessLevel,
+            ':viewer_level_tpl' => $viewerAccessLevel,
         ];
 
         if ($templateName !== null && $templateName !== '') {
@@ -397,13 +515,15 @@ final readonly class SqliteIndexRepository
             ':tpl' => $templateName,
             ':status' => PageStatus::Published->value,
             ':viewer_level' => $viewerAccessLevel,
+            ':viewer_level_tpl' => $viewerAccessLevel,
         ];
+        $guard = self::TEMPLATE_LEVEL_GUARD;
 
         if ($sqlFunc === 'COUNT' && ($fieldName === null || $fieldName === '')) {
-            $stmt = $pdo->prepare(<<<'SQL'
+            $stmt = $pdo->prepare(<<<SQL
                 SELECT COUNT(*)
                 FROM pages_index p
-                WHERE p.template_name = :tpl AND p.status = :status AND p.access_level <= :viewer_level
+                WHERE p.template_name = :tpl AND p.status = :status AND p.access_level <= :viewer_level AND {$guard}
             SQL);
             $stmt->execute($params);
             $val = $stmt->fetchColumn();
@@ -420,7 +540,8 @@ final readonly class SqliteIndexRepository
             SELECT {$sqlFunc}(n.numeric_value)
             FROM field_index_numeric n
             INNER JOIN pages_index p ON p.id = n.page_id
-            WHERE p.template_name = :tpl AND p.status = :status AND p.access_level <= :viewer_level AND n.field_name = :fname
+            WHERE p.template_name = :tpl AND p.status = :status AND p.access_level <= :viewer_level AND {$guard}
+                AND n.field_name = :fname
         SQL);
         $stmt->execute($params);
 
@@ -431,6 +552,14 @@ final readonly class SqliteIndexRepository
         }
 
         return $sqlFunc === 'COUNT' ? (int) $val : (float) $val;
+    }
+
+    private static function deleteRowsForPage(PDO $pdo, int $pageId): void
+    {
+        $pdo->prepare('DELETE FROM pages_fts WHERE page_id = :pid')->execute([':pid' => $pageId]);
+        $pdo->prepare('DELETE FROM field_index_text WHERE page_id = :pid')->execute([':pid' => $pageId]);
+        $pdo->prepare('DELETE FROM field_index_numeric WHERE page_id = :pid')->execute([':pid' => $pageId]);
+        $pdo->prepare('DELETE FROM pages_index WHERE id = :pid')->execute([':pid' => $pageId]);
     }
 
     private function sanitizeFtsQuery(string $rawQuery): string

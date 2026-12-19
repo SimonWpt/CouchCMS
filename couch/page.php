@@ -313,9 +313,14 @@
                     $f->page_id = $this->id;
                     unset( $f->siblings );
                     $f->siblings = &$this->fields;
+                    // unset() first to break any reference shared with the cached original, then
+                    // restore the declared defaults so later reads do not hit undefined properties
                     unset( $f->data );
+                    $f->data = null;
                     unset( $f->orig_data );
+                    $f->orig_data = null;
                     unset( $f->k_inactive );
+                    $f->k_inactive = 0;
 
                     $f->_prep_cached();
 
@@ -1896,10 +1901,10 @@
                         $vars['k_archive_date'] = $this->archive_date;
                         $vars['k_next_archive_date'] = $this->next_archive_date;
                         $vars['k_archive_link'] = K_SITE_URL . $this->link;
-                        if( $this->is_archive_day_view ){
+                        if( !empty($this->is_archive_day_view) ){
                             $vars['k_is_day'] = 1;
                         }
-                        elseif( $this->is_archive_month_view ){
+                        elseif( !empty($this->is_archive_month_view) ){
                             $vars['k_is_month'] = 1;
                         }
                         else{

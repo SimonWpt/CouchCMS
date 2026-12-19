@@ -63,11 +63,13 @@ $Config['HtmlExtensions'] = array() ;
 // If possible, it is recommended to set more restrictive permissions, like 0755.
 // Set to 0 to disable this feature.
 // Note: not needed on Windows-based servers.
-$Config['ChmodOnUpload'] = 0640 ;
+// (The uploads are served directly by the web-server, which often runs as a user other than PHP's:
+// the files have to be world-readable and the folders world-traversable.)
+$Config['ChmodOnUpload'] = 0644 ;
 
 // See comments above.
 // Used when creating folders that does not exist.
-$Config['ChmodOnFolderCreate'] = 0750 ;
+$Config['ChmodOnFolderCreate'] = 0755 ;
 
 /*
 	Configuration settings for each Resource Type

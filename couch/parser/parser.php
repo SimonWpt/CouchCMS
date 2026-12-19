@@ -402,6 +402,7 @@
         }
     }
 
+    #[\AllowDynamicProperties]
     class KNode{
         var $type;
         var $name;
@@ -519,6 +520,8 @@
         }
 
         function get_info( $level=0 ){
+            $html = '';
+            $lead = '';
             for( $x=0; $x<$level*5; $x++ ){
                 $lead .= '&nbsp;';
             }
@@ -1017,6 +1020,8 @@
         }
 
         function get_info(){
+            $html = '';
+            $lead = '';
             $DOM = &$this->get_DOM();
             return $DOM->get_info();
         }

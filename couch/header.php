@@ -52,6 +52,23 @@
         require_once $k_autoload;
     }
 
+    // Last line of defence: an uncaught exception (e.g. a database error) must never end in a blank
+    // page or leak details to visitors. Log it and answer with a generic 500.
+    if( PHP_SAPI !== 'cli' ){
+        set_exception_handler( static function( \Throwable $e ): void {
+            error_log( 'CouchCMS: uncaught ' . get_class($e) . ': ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine() );
+            while( ob_get_level() > 0 ){ ob_end_clean(); }
+            if( !headers_sent() ){
+                http_response_code( 500 );
+                header( 'Content-Type: text/html; charset=utf-8' );
+            }
+            echo '<h1>Internal error</h1><p>The request could not be completed.</p>';
+            if( defined('K_DEBUG') && K_DEBUG ){
+                echo '<pre>' . htmlspecialchars( (string)$e, ENT_QUOTES, 'UTF-8' ) . '</pre>';
+            }
+        } );
+    }
+
     \CouchCMS\Security\SecurityHeaders::emitBase();
     if( defined('K_ADMIN') ){
         \CouchCMS\Security\SecurityHeaders::emitAdminNoCache();
@@ -59,6 +76,7 @@
 
     define( 'K_COUCH_VERSION', '2.4' ); // Changes with every release
     define( 'K_COUCH_BUILD', '20231006' ); // YYYYMMDD - do -
+    define( 'K_SQLITE_SCHEMA_REV', 2 ); // Bump when LegacyDatabaseBridge::installLegacySchema() changes
 
     if( file_exists(K_COUCH_DIR.'config.php') ){
         require_once( K_COUCH_DIR.'config.php' );
@@ -137,7 +155,9 @@
                                 }
                             }
                             else{
-                                $html = (string)($pg['cached_html'] ?? '');
+                                $html = isset( $pg['cached_html_b64'] )
+                                    ? (string)base64_decode( (string)$pg['cached_html_b64'], true )
+                                    : (string)($pg['cached_html'] ?? '');
                                 $mime_type = (string)($pg['mime_type'] ?? 'Content-Type: text/html; charset=utf-8');
                                 $res_404 = !empty($pg['res_404']);
                                 if( strlen(trim($html)) ){
@@ -350,13 +370,15 @@
     $_rs = array();
     try{
         if( $DB->is_table_exists(K_TBL_SETTINGS) ){
-            $_rs = $DB->select( K_TBL_SETTINGS, array('k_value'), "k_key='k_couch_version'" );
+            $_rs = $DB->raw_select( "SELECT k_key, k_value FROM ".K_TBL_SETTINGS." WHERE k_key='k_couch_version' OR k_key='k_sqlite_schema_rev'", 'k_key' );
         }
     }
     catch( Exception $e ){ $_rs = array(); }
-    if( count($_rs) && isset($_rs[0]['k_value']) ){
-        $_ver = $_rs[0]['k_value'];
-        if( version_compare(K_COUCH_VERSION, $_ver, ">") ){ // Upgrade required
+    if( isset($_rs['k_couch_version']['k_value']) ){
+        $_ver = $_rs['k_couch_version']['k_value'];
+        // Revision of the SQLite schema itself (indexes etc.), independent of the Couch version number.
+        $_rev = (int)( $_rs['k_sqlite_schema_rev']['k_value'] ?? 0 );
+        if( version_compare(K_COUCH_VERSION, $_ver, ">") || $_rev < K_SQLITE_SCHEMA_REV ){ // Upgrade required
             require_once( K_COUCH_DIR.'upgrade.php' );
         }
     }
@@ -485,14 +507,27 @@
                 new \CouchCMS\Storage\Sqlite\SqliteIndexRepository( $DB->connection() ),
             ),
         );
+        // The content/ tree and its index are a projection of the legacy tables. A failure while
+        // writing the projection must never abort (and thereby roll back) the page save itself;
+        // it is logged and can be repaired later with the CLI rebuild/sync commands.
         $FUNCS->add_event_listener( 'page_saved', static function( $page, $errors ) use ( $k_sync_bridge ){
             if( !$errors && is_object($page) ){
-                $k_sync_bridge->onPageSaved( $page );
+                try{
+                    $k_sync_bridge->onPageSaved( $page );
+                }
+                catch( \Throwable $e ){
+                    error_log( 'CouchCMS: content sync failed for page ' . (int)($page->id ?? 0) . ': ' . $e->getMessage() );
+                }
             }
         } );
         $FUNCS->add_event_listener( 'page_deleted', static function( $page ) use ( $k_sync_bridge ){
             if( is_object($page) ){
-                $k_sync_bridge->onPageDeleted( $page );
+                try{
+                    $k_sync_bridge->onPageDeleted( $page );
+                }
+                catch( \Throwable $e ){
+                    error_log( 'CouchCMS: content sync failed while deleting page ' . (int)($page->id ?? 0) . ': ' . $e->getMessage() );
+                }
             }
         } );
     }

@@ -193,7 +193,7 @@
         }
 
         public function __toString(){
-            return get_class();
+            return get_class( $this );
         }
 
         // Invoked only while editing a page where all parameters of a field (instead of just the usual data) are needed.
@@ -313,7 +313,9 @@
                 }
             }
 
-            // strip off domain info from uploads and confine relative path against traversal
+            // strip off domain info from uploads and reject relative paths that try to escape the upload folder
+            // (only real traversal attempts are rejected: the file, its folder or even the upload folder
+            // itself need not exist, and the path may still be percent-encoded the way it appeared in the URL).
             if( $this->k_type=='image' || $this->k_type=='file' ){
                 $domain_prefix = $Config['k_append_url'] . $Config['UserFilesPath'] . $this->k_type . '/';
                 $post_val = trim( (string)$post_val );
@@ -321,7 +323,7 @@
                 $upload_base = $Config['UserFilesAbsolutePath'] . $this->k_type;
                 if( strpos($post_val, $domain_prefix)===0 ){
                     $rel = substr( $post_val, strlen($domain_prefix) );
-                    if( $rel !== '' && $guard->confine($upload_base, $rel, false) === null ){
+                    if( $rel !== '' && !$guard->isContained($upload_base, $rel) ){
                         $post_val = '';
                     }
                     else{
@@ -331,7 +333,7 @@
                 }
                 elseif( str_starts_with($post_val, ':') ){
                     $rel = substr( $post_val, 1 );
-                    if( $rel !== '' && $guard->confine($upload_base, $rel, false) === null ){
+                    if( $rel !== '' && !$guard->isContained($upload_base, $rel) ){
                         $post_val = '';
                     }
                     if( is_null($this->orig_data) ) $this->orig_data = $this->get_data();
@@ -629,16 +631,22 @@
             $val_separator = ( $f->val_separator ) ? $f->val_separator : '=';
             $rtl = ( $f->rtl ) ? 'dir="RTL"' : '';
 
+            // The admin-panel collects scripts and markup and emits them from its theme. Elsewhere
+            // (e.g. a DataBound form on the front-end) nothing does that, so there everything the
+            // editor needs is output inline along with the field (the shared part only once per page).
+            $in_admin = defined( 'K_ADMIN' );
+
             static $quillLoaded = false;
             if( !$quillLoaded ){
                 $quillLoaded = true;
-                $quillCssUrl = K_ADMIN_URL . 'includes/quill/quill.snow.css?v=' . K_COUCH_BUILD;
-                $quillJsUrl  = K_ADMIN_URL . 'includes/quill/quill.js?v=' . K_COUCH_BUILD;
-                $FUNCS->add_html(
-                    '<link rel="stylesheet" href="' . htmlspecialchars($quillCssUrl, ENT_QUOTES, K_CHARSET) . '">' . "\n" .
-                    '<script src="' . htmlspecialchars($quillJsUrl, ENT_QUOTES, K_CHARSET) . '"></script>' . "\n" .
-                    '<style>.k-quill-wrap{background:#fff;}.k-quill-editor{min-height:180px;font-size:14px;}.k-quill-editor .ql-editor{min-height:180px;}</style>'
-                );
+                $quillAssets = KField::_quill_assets_html();
+                if( $in_admin ){
+                    $FUNCS->add_html( $quillAssets );
+                }
+                else{
+                    $html .= $quillAssets . "\n";
+                    $html .= '<script>' . KField::_quill_helper_js() . '</script>' . "\n";
+                }
             }
 
             $browseUrl = '';
@@ -654,6 +662,9 @@
             $toolbar = $f->toolbar;
             if( $repeatable && $toolbar=='' ) $toolbar = 'basic';
 
+            // NOTE: The default toolbars offer no indent/outdent buttons: Quill can express the indentation of a
+            // paragraph only through a class ("ql-indent-1") that has no effect without Quill's own stylesheet,
+            // i.e. on the public site. Lists can still be nested using the Tab key (that yields real nested lists).
             if( $toolbar == 'full' ){
                 $toolbarGroups = array(
                     array( array('header' => array(1, 2, 3, 4, false)) ),
@@ -661,7 +672,7 @@
                     array( array('color' => array()), array('background' => array()) ),
                     array( array('script' => 'sub'), array('script' => 'super') ),
                     array( 'blockquote', 'code-block' ),
-                    array( array('list' => 'ordered'), array('list' => 'bullet'), array('indent' => '-1'), array('indent' => '+1') ),
+                    array( array('list' => 'ordered'), array('list' => 'bullet') ),
                     array( array('align' => array()) ),
                     $f->trust_mode ? array( 'link', 'image' ) : array( 'link' ),
                     array( 'clean' ),
@@ -681,6 +692,9 @@
                     'subscript' => array('script' => 'sub'), 'superscript' => array('script' => 'super'),
                     'numberedlist' => array('list' => 'ordered'), 'bulletedlist' => array('list' => 'bullet'),
                     'outdent' => array('indent' => '-1'), 'indent' => array('indent' => '+1'),
+                    'justifyleft' => array('align' => ''), 'justifycenter' => array('align' => 'center'),
+                    'justifyright' => array('align' => 'right'), 'justifyblock' => array('align' => 'justify'),
+                    'textcolor' => array('color' => array()), 'bgcolor' => array('background' => array()),
                     'blockquote' => 'blockquote', 'removeformat' => 'clean',
                     'link' => 'link', 'image' => 'image', 'format' => array('header' => array(1, 2, 3, 4, false)),
                 );
@@ -709,7 +723,7 @@
                 $toolbarGroups = array(
                     array( array('header' => array(1, 2, 3, false)) ),
                     array( 'bold', 'italic', 'underline', 'strike' ),
-                    array( array('list' => 'ordered'), array('list' => 'bullet'), array('indent' => '-1'), array('indent' => '+1'), 'blockquote' ),
+                    array( array('list' => 'ordered'), array('list' => 'bullet'), 'blockquote' ),
                     array( array('align' => array()) ),
                     $f->trust_mode ? array( 'link', 'image' ) : array( 'link' ),
                     array( 'clean' ),
@@ -742,11 +756,49 @@
             if( $dynamic_insertion ){
                 $html .= '<img src="' . K_SYSTEM_THEME_URL . 'assets/blank.gif" alt="" id="' . $escapedId . '_dummyimg" onload="var el=$(\'#' . $escapedId . '_dummyimg\'); if(!el.attr(\'idx\') && window.COUCH && COUCH.initQuill){ COUCH.initQuill(\'' . $escapedId . '\'); el.hide(); }" />';
             }
-            else{
+            elseif( $in_admin ){
                 $FUNCS->add_js( "$(function(){ if(window.COUCH && COUCH.initQuill){ COUCH.initQuill('" . addslashes($input_id) . "'); } });" );
+            }
+            else{
+                // the textarea and the editor's container precede this script, so the editor can be created right away
+                $jsId = json_encode( (string)$input_id, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_THROW_ON_ERROR );
+                $html .= '<script>if(window.COUCH && COUCH.initQuill){ COUCH.initQuill(' . $jsId . '); }</script>' . "\n";
             }
 
             return $html;
+        }
+
+        // The stylesheet and script of the richtext editor (Quill)
+        static function _quill_assets_html( $theme='snow' ){
+            $theme = ( $theme=='bubble' ) ? 'bubble' : 'snow';
+            $quillCssUrl = K_ADMIN_URL . 'includes/quill/quill.' . $theme . '.css?v=' . K_COUCH_BUILD;
+            $quillJsUrl  = K_ADMIN_URL . 'includes/quill/quill.js?v=' . K_COUCH_BUILD;
+
+            return '<link rel="stylesheet" href="' . htmlspecialchars($quillCssUrl, ENT_QUOTES, K_CHARSET) . '">' . "\n" .
+                   '<script src="' . htmlspecialchars($quillJsUrl, ENT_QUOTES, K_CHARSET) . '"></script>' . "\n" .
+                   '<style>.k-quill-wrap{background:#fff;}.k-quill-editor{min-height:180px;font-size:14px;}.k-quill-editor .ql-editor{min-height:180px;}</style>';
+        }
+
+        // Returns the JavaScript helpers of the richtext editor (COUCH.initQuill() etc.) for pages that do not
+        // load the admin-panel's main.js, i.e. front-end pages. The code lives in main.js (to keep a single copy
+        // of it) between two markers, and that part of the file is written to need nothing else from the admin-panel.
+        static function _quill_helper_js(){
+            static $js = null;
+
+            if( is_null($js) ){
+                $js = '';
+                $src = @file_get_contents( K_SYSTEM_THEME_DIR . 'includes/admin/main.js' );
+                if( is_string($src) ){
+                    $start = strpos( $src, '/* @couch-quill:start */' );
+                    $end = strpos( $src, '/* @couch-quill:end */' );
+                    if( $start!==false && $end!==false && $end > $start ){
+                        $js = substr( $src, $start, $end - $start );
+                        $js = str_ireplace( '</script', '<\\/script', $js ); // will be placed within a script element
+                    }
+                }
+            }
+
+            return $js;
         }
 
         // image

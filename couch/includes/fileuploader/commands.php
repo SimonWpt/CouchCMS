@@ -209,7 +209,12 @@ function FileUpload( $resourceType, $currentFolder, $sCommand )
 				default:
 				    $err_msg = 'Unknown upload error';
 			}
-			SendUploadResults( $sErrorNumber, '', '', $err_msg ) ;
+			$res = SendUploadResults( $sErrorNumber, '', '', $err_msg ) ;
+			if ( defined('K_GALLERY_UPLOAD') ){
+				// hand the error back to the caller (after removing the assembled temp file)
+				RemoveGalleryTempFile( $oFile ) ;
+				return $res ;
+			}
 			exit;
 		}
 		// Is of proper size?
@@ -218,7 +223,12 @@ function FileUpload( $resourceType, $currentFolder, $sCommand )
 			if( $oFile['size'] > (($Config['k_max_upload_size'] * 1024) * 1024)){
 				$sErrorNumber = '1';
 				$err_msg = 'File too large. Cannot be over '.$Config['k_max_upload_size'].' MB in size.';
-				SendUploadResults( $sErrorNumber, '', '', $err_msg ) ;
+				$res = SendUploadResults( $sErrorNumber, '', '', $err_msg ) ;
+				if ( defined('K_GALLERY_UPLOAD') ){
+					// hand the error back to the caller (after removing the assembled temp file)
+					RemoveGalleryTempFile( $oFile ) ;
+					return $res ;
+				}
 				exit;
 			}
 		}
@@ -292,7 +302,7 @@ function FileUpload( $resourceType, $currentFolder, $sCommand )
 							break ;
 						}
 
-						$permissions = 0640;
+						$permissions = 0644; // uploads are served directly by the web-server which, therefore, has to be able to read them
 
 						if ( isset( $Config['ChmodOnUpload'] ) && $Config['ChmodOnUpload'] )
 						{
@@ -331,12 +341,22 @@ function FileUpload( $resourceType, $currentFolder, $sCommand )
 	$sFileUrl = CombinePaths( GetResourceTypePath( $resourceType, $sCommand ) , $currentFolder ) ;
 	$sFileUrl = CombinePaths( $sFileUrl, $sFileName ) ;
 
-	if ( defined('K_GALLERY_UPLOAD') && $sErrorNumber !== '' && $sErrorNumber !== '201' && isset($oFile['tmp_name']) && is_file($oFile['tmp_name']) ) {
-		@unlink( $oFile['tmp_name'] );
+	// On success the temp file has been moved away by now. If it is still around, the upload has failed.
+	if ( defined('K_GALLERY_UPLOAD') && isset($oFile) ) {
+		RemoveGalleryTempFile( $oFile ) ;
 	}
 
 	$res = SendUploadResults( $sErrorNumber, $sFileUrl, $sFileName ) ;
 	if ( defined('K_GALLERY_UPLOAD') ) return $res;
 	exit ;
+}
+
+// Gallery (bulk) uploads hand over a temp file assembled by uploader.php instead of a real HTTP upload.
+// Removes that file if it still exists.
+function RemoveGalleryTempFile( $oFile )
+{
+	if ( defined('K_GALLERY_UPLOAD') && is_array($oFile) && isset($oFile['tmp_name']) && is_string($oFile['tmp_name']) && $oFile['tmp_name'] !== '' && is_file($oFile['tmp_name']) ) {
+		@unlink( $oFile['tmp_name'] ) ;
+	}
 }
 ?>

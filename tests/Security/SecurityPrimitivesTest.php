@@ -121,8 +121,9 @@ final class SecurityPrimitivesTest extends TestCase
     public function testSecurityHeadersIncludeAntiClickjackingAndAdminNoStore(): void
     {
         $base = SecurityHeaders::baseHeaders();
-        self::assertSame('DENY', $base['X-Frame-Options']);
-        self::assertSame("frame-ancestors 'none'", $base['Content-Security-Policy']);
+        // same-origin framing: the admin-panel shows its own pages in iframes
+        self::assertSame('SAMEORIGIN', $base['X-Frame-Options']);
+        self::assertSame("frame-ancestors 'self'", $base['Content-Security-Policy']);
         self::assertSame('nosniff', $base['X-Content-Type-Options']);
 
         $admin = SecurityHeaders::adminNoCacheHeaders();

@@ -9,3 +9,7 @@
     if( $_rs == -1 ){
         die( "ERROR: Unable to update version number" );
     }
+
+    // remember which revision of the SQLite schema is in place
+    $DB->delete( K_TBL_SETTINGS, "k_key='k_sqlite_schema_rev'" );
+    $DB->insert( K_TBL_SETTINGS, array('k_key' => 'k_sqlite_schema_rev', 'k_value' => (string)K_SQLITE_SCHEMA_REV) );

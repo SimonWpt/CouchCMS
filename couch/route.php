@@ -350,10 +350,13 @@ class Route
         if( !$this->validators ){
             return true;
         }
+        $_route = '';
+        $_separator = null;
+        $_val_separator = null;
         extract( $this->validators );
 
         // route validator specified?
-        $_route = trim( $_route );
+        $_route = trim( (string)$_route );
         if( strlen($_route) ){
             if( strpos($_route, '::')!==false ){
                 $arr = explode( '::', $_route );

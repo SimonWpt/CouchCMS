@@ -567,7 +567,7 @@
                         $arr_default_fields[$k] = array_merge( $arr_default_fields[$k], $v );
                     }
                     else{
-                        if( trim($v['group'])=='' ){ $v['group']='_custom_fields_'; }
+                        if( !isset($v['group']) || trim((string)$v['group'])=='' ){ $v['group']='_custom_fields_'; }
                         $arr_default_fields[$k] = $v;
                     }
                 }

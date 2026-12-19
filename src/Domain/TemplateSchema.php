@@ -7,7 +7,20 @@ namespace CouchCMS\Domain;
 final readonly class TemplateSchema
 {
     /**
+     * Built-in level the template requires; a custom raw level is rounded UP (never less restrictive).
+     */
+    public AccessLevel $accessLevel;
+
+    /**
+     * Raw integer level required to view pages of the template. This is what is persisted and compared.
+     */
+    public int $requiredLevel;
+
+    /**
+     * @param AccessLevel|int $accessLevel level required to view the template (raw integers are kept as is)
      * @param list<FieldDefinition> $fields
+     * @param bool $executable false when the template cannot be requested publicly
+     * @param string $type legacy template type ('' for regular templates, e.g. 'tile' for mosaic tiles)
      */
     public function __construct(
         public string $name,
@@ -20,10 +33,23 @@ final readonly class TemplateSchema
         public bool $gallery = false,
         public bool $hasGlobals = false,
         public bool $hidden = false,
-        public AccessLevel $accessLevel = AccessLevel::Anonymous,
+        AccessLevel|int $accessLevel = AccessLevel::Anonymous,
         public int $order = 0,
         public array $fields = [],
-    ) {}
+        public bool $executable = true,
+        public string $type = '',
+    ) {
+        $this->requiredLevel = $accessLevel instanceof AccessLevel ? $accessLevel->value : $accessLevel;
+        $this->accessLevel = $accessLevel instanceof AccessLevel ? $accessLevel : AccessLevel::forRequirement($accessLevel);
+    }
+
+    /**
+     * True when pages of this template may be shown to the public at all (regular, visible, executable).
+     */
+    public function isPubliclyListable(): bool
+    {
+        return !$this->hidden && $this->executable && $this->type === '';
+    }
 
     /**
      * @param array<string, mixed> $data
@@ -54,9 +80,11 @@ final readonly class TemplateSchema
             gallery: (bool) ($data['gallery'] ?? false),
             hasGlobals: (bool) ($data['has_globals'] ?? false),
             hidden: (bool) ($data['hidden'] ?? false),
-            accessLevel: AccessLevel::fromRaw(is_numeric($data['access_level'] ?? null) ? (int) $data['access_level'] : 0),
+            accessLevel: is_numeric($data['access_level'] ?? null) ? (int) $data['access_level'] : 0,
             order: is_numeric($data['order'] ?? null) ? (int) $data['order'] : 0,
             fields: $fields,
+            executable: (bool) ($data['executable'] ?? true),
+            type: is_string($data['type'] ?? null) ? $data['type'] : '',
         );
     }
 
@@ -76,7 +104,9 @@ final readonly class TemplateSchema
             'gallery' => $this->gallery,
             'has_globals' => $this->hasGlobals,
             'hidden' => $this->hidden,
-            'access_level' => $this->accessLevel->value,
+            'executable' => $this->executable,
+            'type' => $this->type,
+            'access_level' => $this->requiredLevel,
             'order' => $this->order,
             'fields' => array_map(
                 static fn(FieldDefinition $f): array => $f->toArray(),

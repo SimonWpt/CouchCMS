@@ -447,7 +447,8 @@ final class ExpressionEvaluator
     private function looseEquals(mixed $left, mixed $right): bool
     {
         if (is_numeric($left) && is_numeric($right)) {
-            return (float) $left === (float) $right;
+            // numeric equality across int/float (1 equals 1.0), hence the spaceship instead of ===
+            return ($this->toNumber($left) <=> $this->toNumber($right)) === 0;
         }
 
         $lStr = is_bool($left) ? ($left ? '1' : '') : $this->asString($left);
@@ -459,10 +460,30 @@ final class ExpressionEvaluator
     private function compareOrdered(mixed $left, mixed $right): int
     {
         if (is_numeric($left) && is_numeric($right)) {
-            return (float) $left <=> (float) $right;
+            return $this->toNumber($left) <=> $this->toNumber($right);
         }
 
         return strcmp($this->asString($left), $this->asString($right));
+    }
+
+    /**
+     * Integers stay integers (page ids, timestamps and other large values must not lose precision
+     * by going through a float); everything else numeric becomes a float.
+     *
+     * @param int|float|numeric-string $value
+     */
+    private function toNumber(int|float|string $value): int|float
+    {
+        if (is_string($value)) {
+            $asInt = filter_var(trim($value), FILTER_VALIDATE_INT);
+            if ($asInt === false && preg_match('/^\s*([+-]?)0*(\d+)\s*$/', $value, $m) === 1) {
+                $asInt = filter_var(($m[1] === '-' ? '-' : '') . $m[2], FILTER_VALIDATE_INT);
+            }
+
+            return $asInt !== false ? $asInt : (float) $value;
+        }
+
+        return $value;
     }
 
     private function asString(mixed $value): string

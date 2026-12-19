@@ -169,7 +169,8 @@
         // callable from root of folder tree
         function &get_parents( $foldername ){
             if( $this->name!='_root_' && strtolower($foldername) == $this->name ){
-                return array( &$this );
+                $arr = array( &$this );
+                return $arr;
             }
 
             $count = count($this->children);

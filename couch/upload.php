@@ -50,6 +50,9 @@
         require( K_COUCH_DIR. 'includes/plupload/upload.php' );
     }
     else{
-        $FUNCS->validate_nonce( 'file_uploader' );
-        require( K_COUCH_DIR. 'includes/fileuploader/connector.php' );
+        // The only other user of this script was the legacy file-browser that got removed along with
+        // CKEditor/KCFinder (its place has been taken by the media manager - media-browser.php).
+        if( ob_get_level() > 0 ) ob_end_clean();
+        http_response_code( 404 );
+        die( 'Not found' );
     }

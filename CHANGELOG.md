@@ -1,3 +1,29 @@
+Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
+------------------
+
+- Requires PHP 8.5; dependencies are managed with Composer
+- Storage moved from MySQL to SQLite (WAL) behind a compatibility layer for the legacy SQL;
+  a readable projection of all pages is written to `content/`
+- Added the `bin/couch` command line tool (install, MySQL migration, users, snapshots, static export)
+- Replaced CKEditor with Quill and KCFinder with a built-in media browser
+- Replaced the bundled PHPMailer, JSON and EXIF libraries with Composer packages / PHP extensions
+- Security:
+  * Argon2id password hashing with transparent upgrade of old hashes, revocable sessions,
+    login throttling with exponential back-off
+  * CSRF tokens on login, logout and admin actions; origin check for cart actions
+  * Rich text is sanitized with HTML Purifier; file paths are confined to the upload folders
+  * Security headers on all responses; the web installer is locked unless explicitly enabled
+  * Removed `eval()`: conditions are evaluated by an expression evaluator, `<cms:php>` is gone
+  * Database snapshots no longer contain the settings table (secret keys, session tokens)
+- Removed `<cms:php>`; use `$FUNCS->register_tag()` in `couch/addons/kfunctions.php` instead
+- Uploads are stored as 0644/0755; the upload limit follows `php.ini`; root `.htaccess` and the Nginx
+  example deny all internal directories; uploaded SVG/HTML is served sandboxed
+- Redirects to the login page no longer send the unparsed template as response body
+- Search and `LIKE` comparisons are case-insensitive for non-ASCII characters (e.g. umlauts)
+- `cms:date` with `%` format specifiers uses the `intl` extension; the legacy locale names
+  (`german`, `french`, `de_DE.UTF-8`, ...) are still understood
+
+
 2.0 - (2016/m/d)
 ------------------
 

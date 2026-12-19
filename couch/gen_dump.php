@@ -23,7 +23,8 @@
         K_TBL_COMMENTS,
         K_TBL_RELATIONS,
         K_TBL_SUB_TEMPLATES,
-        K_TBL_SETTINGS,
+        // K_TBL_SETTINGS is deliberately left out (as upstream did): it holds the site's secret keys
+        // and the hashed session tokens, which must not end up in a downloadable file.
     );
 
     // Export safe JSON snapshot (eliminating legacy generated PHP code dumps)

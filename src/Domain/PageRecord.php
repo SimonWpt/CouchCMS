@@ -11,6 +11,17 @@ final class PageRecord
     }
 
     /**
+     * Built-in level the page requires; a custom raw level is rounded UP (never less restrictive).
+     */
+    public readonly AccessLevel $accessLevel;
+
+    /**
+     * Raw integer level required to view the page. This is what is persisted and compared.
+     */
+    public readonly int $requiredLevel;
+
+    /**
+     * @param AccessLevel|int $accessLevel effective level required to view the page (raw integers are kept as is)
      * @param array<string, mixed> $fields
      * @param array<string, mixed> $meta
      */
@@ -20,7 +31,7 @@ final class PageRecord
         public readonly string $slug,
         public readonly string $title,
         public readonly PageStatus $status,
-        public readonly AccessLevel $accessLevel,
+        AccessLevel|int $accessLevel,
         public readonly ?string $folderPath = null,
         public readonly ?string $publishDate = null,
         public readonly ?string $modificationDate = null,
@@ -30,7 +41,10 @@ final class PageRecord
         public readonly int $parentId = 0,
         public readonly array $fields = [],
         public readonly array $meta = [],
-    ) {}
+    ) {
+        $this->requiredLevel = $accessLevel instanceof AccessLevel ? $accessLevel->value : $accessLevel;
+        $this->accessLevel = $accessLevel instanceof AccessLevel ? $accessLevel : AccessLevel::forRequirement($accessLevel);
+    }
 
     /**
      * @param array<string, mixed> $data
@@ -43,7 +57,7 @@ final class PageRecord
             : (PageStatus::tryFrom(is_scalar($rawStatus) ? (string) $rawStatus : 'published') ?? PageStatus::Published);
 
         $rawLevel = $data['access_level'] ?? 0;
-        $accessLevel = AccessLevel::fromRaw(is_numeric($rawLevel) ? (int) $rawLevel : 0);
+        $accessLevel = is_numeric($rawLevel) ? (int) $rawLevel : 0;
 
         $fields = [];
         if (is_array($data['fields'] ?? null)) {
@@ -89,7 +103,7 @@ final class PageRecord
             'slug' => $this->slug,
             'title' => $this->title,
             'status' => $this->status->value,
-            'access_level' => $this->accessLevel->value,
+            'access_level' => $this->requiredLevel,
             'folder' => $this->folderPath,
             'publish_date' => $this->publishDate,
             'modification_date' => $this->modificationDate,

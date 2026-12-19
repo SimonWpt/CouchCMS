@@ -100,6 +100,7 @@
                     ),
                 $params)
             );
+            $html = '';
             $var = trim( $var );
             $startcount = $FUNCS->is_int( $startcount ) ? intval( $startcount ) : 1;
             $limit = $FUNCS->is_non_zero_natural( $limit ) ? intval( $limit ) : 1000;
@@ -776,7 +777,9 @@ EOS;
             global $CTX, $PAGE, $FUNCS;
             $route = ( $PAGE->tpl_type=='tile' ) ? 'edit_view' : 'edit_view_ex';
             $link = $FUNCS->generate_route( $PAGE->tpl_name, $route, array('nonce'=>$FUNCS->create_nonce('edit_page_'.$PAGE->id), 'id'=>$PAGE->id) );
-            $CTX->set( 'update_link', $link );
+            // This tag has a scope of its own which is discarded as soon as the handler returns,
+            // so the link has to be set in the global scope for the template to see it.
+            $CTX->set( 'update_link', $link, 'global' );
             $CTX->set_object( 'k_bound_page', $PAGE, 'global' );
             return $FUNCS->render( 'pb_show_tile', 0 );
         }

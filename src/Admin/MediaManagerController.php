@@ -53,6 +53,21 @@ final readonly class MediaManagerController
         'ogg' => ['audio/ogg', 'video/ogg', 'application/ogg'],
     ];
 
+    /**
+     * Files that configure or guard a directory on the web-server. They are never listed and
+     * can be neither uploaded, deleted, moved nor produced as the result of a move.
+     * (Any name starting with a dot is protected as well.)
+     */
+    private const array PROTECTED_FILENAMES = [
+        '.htaccess', '.htpasswd', '.user.ini', 'php.ini', 'web.config',
+        'index.php', 'index.html', 'index.htm',
+    ];
+
+    /** Permissions of what is created below the uploads root: it is served directly by the web-server. */
+    private const int DIR_MODE = 0o755;
+
+    private const int FILE_MODE = 0o644;
+
     private string $uploadsRoot;
 
     private string $uploadsBaseUrl;
@@ -61,17 +76,21 @@ final readonly class MediaManagerController
 
     private int $maxFileSizeBytes;
 
+    /**
+     * @param int|null $maxFileSizeBytes Largest upload accepted; null to go by the limits set in php.ini.
+     */
     public function __construct(
         string $uploadsRoot,
         string $uploadsBaseUrl,
         ?PathGuard $pathGuard = null,
-        int $maxFileSizeBytes = 10_485_760,
+        ?int $maxFileSizeBytes = null,
     ) {
         $resolvedRoot = realpath($uploadsRoot);
         if ($resolvedRoot === false || !is_dir($resolvedRoot)) {
-            if (!is_dir($uploadsRoot) && !@mkdir($uploadsRoot, 0o750, true)) {
+            if (!is_dir($uploadsRoot) && !@mkdir($uploadsRoot, self::DIR_MODE, true)) {
                 throw new InvalidArgumentException('Invalid media uploads root directory.');
             }
+            @chmod($uploadsRoot, self::DIR_MODE);
             $resolvedRoot = realpath($uploadsRoot);
             if ($resolvedRoot === false) {
                 throw new InvalidArgumentException('Could not resolve media uploads root directory.');
@@ -81,7 +100,86 @@ final readonly class MediaManagerController
         $this->uploadsRoot = rtrim($resolvedRoot, DIRECTORY_SEPARATOR);
         $this->uploadsBaseUrl = rtrim($uploadsBaseUrl, '/') . '/';
         $this->pathGuard = $pathGuard ?? new PathGuard();
-        $this->maxFileSizeBytes = max(1, $maxFileSizeBytes);
+        $this->maxFileSizeBytes = max(1, $maxFileSizeBytes ?? self::iniUploadLimit());
+    }
+
+    /**
+     * The largest file PHP itself lets through, in bytes: the smaller of upload_max_filesize
+     * and post_max_size (PHP_INT_MAX if neither sets a limit).
+     */
+    #[NoDiscard]
+    public static function iniUploadLimit(): int
+    {
+        $limits = array_filter(
+            [
+                self::parseIniSize((string) ini_get('upload_max_filesize')),
+                self::parseIniSize((string) ini_get('post_max_size')),
+            ],
+            static fn(int $bytes): bool => $bytes > 0,
+        );
+
+        return $limits === [] ? PHP_INT_MAX : min($limits);
+    }
+
+    /**
+     * Converts a php.ini size ("8M", "512K", "1G", "1048576") into bytes; 0 or less means "no limit".
+     */
+    #[NoDiscard]
+    public static function parseIniSize(string $value): int
+    {
+        $value = trim($value);
+        if ($value === '' || preg_match('/^(-?\d+)\s*([KMG]?)/i', $value, $m) !== 1) {
+            return 0;
+        }
+
+        $bytes = (float) $m[1];
+        $bytes *= match (strtoupper($m[2])) {
+            'G' => 1024 ** 3,
+            'M' => 1024 ** 2,
+            'K' => 1024,
+            default => 1,
+        };
+
+        return $bytes >= (float) PHP_INT_MAX ? PHP_INT_MAX : (int) $bytes;
+    }
+
+    /**
+     * Tells whether a POST request was discarded by PHP because its body exceeded post_max_size
+     * (PHP then hands over empty $_POST and $_FILES, so nothing else reveals what went wrong).
+     *
+     * @param array<array-key, mixed> $post
+     * @param array<array-key, mixed> $files
+     */
+    #[NoDiscard]
+    public static function isPostBodyDiscarded(
+        string $requestMethod,
+        int $contentLength,
+        array $post,
+        array $files,
+        ?int $postMaxSize = null,
+    ): bool {
+        $postMaxSize ??= self::parseIniSize((string) ini_get('post_max_size'));
+
+        return strtoupper($requestMethod) === 'POST'
+            && $post === []
+            && $files === []
+            && $postMaxSize > 0
+            && $contentLength > $postMaxSize;
+    }
+
+    #[NoDiscard]
+    public function maxFileSizeBytes(): int
+    {
+        return $this->maxFileSizeBytes;
+    }
+
+    /**
+     * The upload limit in readable form ("8 MB"); '' if there is none.
+     */
+    #[NoDiscard]
+    public function maxFileSizeLabel(): string
+    {
+        return $this->maxFileSizeBytes === PHP_INT_MAX ? '' : $this->formatBytes($this->maxFileSizeBytes);
     }
 
     #[NoDiscard]
@@ -91,11 +189,20 @@ final readonly class MediaManagerController
     }
 
     /**
+     * Lists a folder of the given media type.
+     *
+     * Any existing directory below the type root can be listed, whatever its name (folders created
+     * by earlier file browsers may contain spaces, umlauts etc.). A folder that does not exist or
+     * cannot be resolved yields the listing of the root instead (with "folder" reset accordingly).
+     *
+     * All files are listed so that the folder shows what it really contains (and can be emptied),
+     * but only those of a permitted type are "selectable".
+     *
      * @return array{
      *     type: string,
      *     folder: string,
      *     folders: list<string>,
-     *     files: list<array{name: string, relativePath: string, url: string, size: int, modified: int, isImage: bool}>
+     *     files: list<array{name: string, relativePath: string, url: string, size: int, modified: int, isImage: bool, selectable: bool}>
      * }
      */
     #[NoDiscard]
@@ -103,16 +210,8 @@ final readonly class MediaManagerController
     {
         $normalizedType = $this->normalizeType($type);
         $typeRoot = $this->ensureTypeRoot($normalizedType);
-        $cleanFolder = $this->sanitizeRelativeFolder($relativeFolder);
 
-        $targetDir = $cleanFolder === ''
-            ? $typeRoot
-            : ($this->pathGuard->confine($typeRoot, $cleanFolder, true) ?? $typeRoot);
-
-        if (!is_dir($targetDir)) {
-            $targetDir = $typeRoot;
-            $cleanFolder = '';
-        }
+        [$targetDir, $cleanFolder] = $this->resolveFolder($typeRoot, $relativeFolder) ?? [$typeRoot, ''];
 
         $entries = @scandir($targetDir);
         if ($entries === false) {
@@ -121,10 +220,10 @@ final readonly class MediaManagerController
 
         $folders = [];
         $files = [];
-        $allowedExts = $normalizedType === 'image' ? self::IMAGE_EXTENSIONS : self::FILE_EXTENSIONS;
+        $allowedExts = $this->allowedExtensions($normalizedType);
 
         foreach ($entries as $entry) {
-            if ($entry === '.' || $entry === '..' || str_starts_with($entry, '.')) {
+            if ($entry === '.' || $entry === '..' || $this->isProtectedName($entry)) {
                 continue;
             }
 
@@ -143,9 +242,7 @@ final readonly class MediaManagerController
             }
 
             $ext = strtolower(pathinfo($entry, PATHINFO_EXTENSION));
-            if ($ext === '' || !in_array($ext, $allowedExts, true)) {
-                continue;
-            }
+            $selectable = $ext !== '' && in_array($ext, $allowedExts, true);
 
             $relativePath = ($cleanFolder !== '' ? $cleanFolder . '/' : '') . $entry;
             $files[] = [
@@ -154,7 +251,8 @@ final readonly class MediaManagerController
                 'url' => $this->uploadsBaseUrl . $normalizedType . '/' . $this->encodeUrlPath($relativePath),
                 'size' => (int) filesize($fullPath),
                 'modified' => (int) filemtime($fullPath),
-                'isImage' => in_array($ext, self::IMAGE_EXTENSIONS, true),
+                'isImage' => $selectable && in_array($ext, self::IMAGE_EXTENSIONS, true),
+                'selectable' => $selectable,
             ];
         }
 
@@ -179,24 +277,28 @@ final readonly class MediaManagerController
         $typeRoot = $this->ensureTypeRoot($normalizedType);
 
         $safeFolder = $this->sanitizeSingleSegment($newFolderName);
-        if ($safeFolder === '') {
+        if ($safeFolder === '' || $this->isProtectedName($safeFolder)) {
             throw new InvalidArgumentException('Invalid folder name.');
         }
 
-        $cleanParent = $this->sanitizeRelativeFolder($parentRelativeFolder);
-        $targetRelative = $cleanParent === '' ? $safeFolder : $cleanParent . '/' . $safeFolder;
-        $confined = $this->pathGuard->confine($typeRoot, $targetRelative, false);
+        $parent = $this->resolveFolder($typeRoot, $parentRelativeFolder);
+        if ($parent === null) {
+            throw new InvalidArgumentException('Parent folder does not exist.');
+        }
+        [$parentDir, $cleanParent] = $parent;
+
+        $confined = $this->pathGuard->confine($parentDir, $safeFolder, false);
         if ($confined === null) {
             throw new InvalidArgumentException('Target folder escapes allowed upload root.');
         }
 
-        if (!is_dir($confined) && !@mkdir($confined, 0o750, true)) {
+        if (!is_dir($confined) && !@mkdir($confined, self::DIR_MODE, true)) {
             throw new RuntimeException('Unable to create folder.');
         }
 
-        @chmod($confined, 0o750);
+        @chmod($confined, self::DIR_MODE);
 
-        return $targetRelative;
+        return $cleanParent === '' ? $safeFolder : $cleanParent . '/' . $safeFolder;
     }
 
     /**
@@ -222,15 +324,15 @@ final readonly class MediaManagerController
     {
         $normalizedType = $this->normalizeType($type);
         $typeRoot = $this->ensureTypeRoot($normalizedType);
-        $cleanFolder = $this->sanitizeRelativeFolder($relativeFolder);
+
+        $resolved = $this->resolveFolder($typeRoot, $relativeFolder);
+        if ($resolved === null) {
+            throw new InvalidArgumentException('Target folder does not exist.');
+        }
+        [$confined, $cleanFolder] = $resolved;
 
         if ($cleanFolder === '') {
             throw new InvalidArgumentException('Cannot delete root media directory.');
-        }
-
-        $confined = $this->pathGuard->confine($typeRoot, $cleanFolder, true);
-        if ($confined === null || !is_dir($confined) || is_link($confined)) {
-            throw new InvalidArgumentException('Target folder does not exist.');
         }
 
         $entries = @scandir($confined);
@@ -239,9 +341,14 @@ final readonly class MediaManagerController
         }
 
         foreach ($entries as $entry) {
-            if ($entry !== '.' && $entry !== '..') {
-                throw new RuntimeException('Folder must be empty before deleting.');
+            if ($entry === '.' || $entry === '..') {
+                continue;
             }
+            if ($this->isProtectedName($entry)) {
+                throw new RuntimeException('Folder holds protected system files and cannot be deleted here.');
+            }
+
+            throw new RuntimeException('Folder must be empty before deleting.');
         }
 
         if (!@rmdir($confined)) {
@@ -267,7 +374,7 @@ final readonly class MediaManagerController
     ): array {
         $error = (int) ($uploadedFile['error'] ?? UPLOAD_ERR_NO_FILE);
         if ($error !== UPLOAD_ERR_OK) {
-            throw new InvalidArgumentException('File upload failed with error code ' . $error . '.');
+            throw new InvalidArgumentException($this->uploadErrorMessage($error));
         }
 
         $tmpName = (string) ($uploadedFile['tmp_name'] ?? '');
@@ -282,29 +389,43 @@ final readonly class MediaManagerController
             throw new InvalidArgumentException('Invalid upload source.');
         }
 
-        if ($size <= 0 || $size > $this->maxFileSizeBytes) {
-            throw new InvalidArgumentException('File exceeds allowed size limit.');
+        // go by what has actually arrived rather than by what the request claims
+        $actualSize = @filesize($tmpName);
+        if ($actualSize !== false) {
+            $size = $actualSize;
+        }
+
+        if ($size <= 0) {
+            throw new InvalidArgumentException('The uploaded file is empty.');
+        }
+
+        if ($size > $this->maxFileSizeBytes) {
+            throw new InvalidArgumentException($this->sizeLimitMessage());
         }
 
         $normalizedType = $this->normalizeType($type);
         $typeRoot = $this->ensureTypeRoot($normalizedType);
-        $cleanFolder = $this->sanitizeRelativeFolder($relativeFolder);
 
-        $targetDir = $cleanFolder === ''
-            ? $typeRoot
-            : $this->pathGuard->confine($typeRoot, $cleanFolder, true);
-        if ($targetDir === null || !is_dir($targetDir)) {
+        // The destination has to be an existing folder: never fall back to the root silently.
+        $resolved = $this->resolveFolder($typeRoot, $relativeFolder);
+        if ($resolved === null) {
             throw new InvalidArgumentException('Destination folder does not exist.');
         }
+        [$targetDir, $cleanFolder] = $resolved;
 
         $safeFilename = $this->sanitizeFilename($origName);
         if ($safeFilename === null) {
-            throw new InvalidArgumentException('Invalid filename.');
+            // Nothing usable is left of the name itself (e.g. it consisted of symbols only):
+            // as long as it has a proper extension, store the file under a generated name.
+            $parts = $this->splitFilename($origName);
+            if ($parts === null) {
+                throw new InvalidArgumentException('Invalid filename.');
+            }
+            $safeFilename = 'file-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3)) . '.' . $parts[1];
         }
 
         $ext = strtolower(pathinfo($safeFilename, PATHINFO_EXTENSION));
-        $allowedExts = $normalizedType === 'image' ? self::IMAGE_EXTENSIONS : self::FILE_EXTENSIONS;
-        if ($ext === '' || !in_array($ext, $allowedExts, true)) {
+        if ($ext === '' || !in_array($ext, $this->allowedExtensions($normalizedType), true)) {
             throw new InvalidArgumentException('File extension is not permitted.');
         }
 
@@ -336,7 +457,7 @@ final readonly class MediaManagerController
             }
         }
 
-        @chmod($destination, 0o640);
+        @chmod($destination, self::FILE_MODE);
 
         $relativePath = ($cleanFolder !== '' ? $cleanFolder . '/' : '') . $finalName;
 
@@ -354,12 +475,12 @@ final readonly class MediaManagerController
         $normalizedType = $this->normalizeType($type);
         $typeRoot = $this->ensureTypeRoot($normalizedType);
 
-        $confined = $this->pathGuard->confine($typeRoot, $relativeFilePath, true);
-        if ($confined === null || !is_file($confined) || is_link($confined)) {
+        $resolved = $this->resolveFile($typeRoot, $relativeFilePath);
+        if ($resolved === null) {
             throw new InvalidArgumentException('Target file does not exist.');
         }
 
-        if (!@unlink($confined)) {
+        if (!@unlink($resolved[0])) {
             throw new RuntimeException('Unable to delete file.');
         }
     }
@@ -375,26 +496,20 @@ final readonly class MediaManagerController
         $normalizedType = $this->normalizeType($type);
         $typeRoot = $this->ensureTypeRoot($normalizedType);
 
-        $sourceFull = $this->pathGuard->confine($typeRoot, $sourceRelativeFilePath, true);
-        if ($sourceFull === null || !is_file($sourceFull) || is_link($sourceFull)) {
+        $source = $this->resolveFile($typeRoot, $sourceRelativeFilePath);
+        if ($source === null) {
             throw new InvalidArgumentException('Source file does not exist.');
         }
+        $sourceFull = $source[0];
 
-        $cleanTargetFolder = $this->sanitizeRelativeFolder($targetRelativeFolder);
-        if (trim(str_replace(['\\', '/'], '', $targetRelativeFolder)) !== '' && $cleanTargetFolder === '') {
-            throw new InvalidArgumentException('Invalid destination folder.');
-        }
-
-        $targetDir = $cleanTargetFolder === ''
-            ? $typeRoot
-            : $this->pathGuard->confine($typeRoot, $cleanTargetFolder, true);
-        if ($targetDir === null || !is_dir($targetDir) || is_link($targetDir)) {
+        $target = $this->resolveFolder($typeRoot, $targetRelativeFolder);
+        if ($target === null) {
             throw new InvalidArgumentException('Destination folder does not exist.');
         }
+        [$targetDir, $cleanTargetFolder] = $target;
 
-        $currentDir = realpath(dirname($sourceFull));
         $baseName = basename($sourceFull);
-        if ($currentDir !== false && $currentDir === $targetDir) {
+        if (dirname($sourceFull) === $targetDir) {
             $rel = ($cleanTargetFolder !== '' ? $cleanTargetFolder . '/' : '') . $baseName;
 
             return [
@@ -404,7 +519,18 @@ final readonly class MediaManagerController
             ];
         }
 
-        $safeName = $this->sanitizeFilename($baseName) ?? $baseName;
+        // Only files of a permitted type travel, and only under a clean name: a file is never
+        // stored under a name that has not passed the sanitizer.
+        $safeName = $this->sanitizeFilename($baseName);
+        if ($safeName === null) {
+            throw new InvalidArgumentException('This file cannot be moved: its name is not permitted.');
+        }
+
+        $ext = strtolower(pathinfo($safeName, PATHINFO_EXTENSION));
+        if (!in_array($ext, $this->allowedExtensions($normalizedType), true)) {
+            throw new InvalidArgumentException('This file cannot be moved: its type is not permitted.');
+        }
+
         $finalName = $this->resolveUniqueFilename($targetDir, $safeName);
         $destFull = $this->pathGuard->confine($targetDir, $finalName, false);
         if ($destFull === null) {
@@ -424,8 +550,37 @@ final readonly class MediaManagerController
         ];
     }
 
+    /**
+     * Returns a safe name for a file ("Übersicht 2024.pdf" => "Uebersicht-2024.pdf"), or null if the
+     * name is unusable: empty, a dotfile, without a proper extension, a protected system name,
+     * or with nothing left of it after cleaning.
+     */
     #[NoDiscard]
     public function sanitizeFilename(string $filename): ?string
+    {
+        $parts = $this->splitFilename($filename);
+        if ($parts === null) {
+            return null;
+        }
+
+        $cleanStem = preg_replace(['/[^A-Za-z0-9_-]+/', '/-{2,}/'], '-', $this->transliterate($parts[0]));
+        $cleanStem = trim((string) $cleanStem, '-_');
+        if ($cleanStem === '') {
+            return null;
+        }
+
+        $name = $cleanStem . '.' . $parts[1];
+
+        return $this->isProtectedName($name) ? null : $name;
+    }
+
+    /**
+     * Splits a file name into [stem, lower-case extension]; null unless it is a plain,
+     * visible file name with a proper extension.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function splitFilename(string $filename): ?array
     {
         $base = basename(str_replace('\\', '/', trim($filename)));
         if ($base === '' || str_starts_with($base, '.') || str_contains($base, "\0")) {
@@ -433,22 +588,206 @@ final readonly class MediaManagerController
         }
 
         $ext = strtolower(pathinfo($base, PATHINFO_EXTENSION));
-        $nameOnly = pathinfo($base, PATHINFO_FILENAME);
-
-        $cleanStem = preg_replace('/[^A-Za-z0-9_-]+/', '-', $nameOnly);
-        $cleanStem = trim((string) $cleanStem, '-_');
-        if ($cleanStem === '' || $ext === '' || preg_match('/^[a-z0-9]{1,8}$/', $ext) !== 1) {
+        if ($ext === '' || preg_match('/^[a-z0-9]{1,8}$/', $ext) !== 1) {
             return null;
         }
 
-        return $cleanStem . '.' . $ext;
+        return [pathinfo($base, PATHINFO_FILENAME), $ext];
+    }
+
+    /**
+     * Brings text into plain ASCII where a transliteration exists (ü => ue, é => e, я => a ...).
+     */
+    private function transliterate(string $text): string
+    {
+        if ($text === '' || preg_match('/[^\x20-\x7E]/', $text) !== 1) {
+            return $text;
+        }
+
+        foreach (['de-ASCII; Any-Latin; Latin-ASCII', 'Any-Latin; Latin-ASCII'] as $rules) {
+            $result = @transliterator_transliterate($rules, $text);
+            if (is_string($result) && $result !== '') {
+                return $result;
+            }
+        }
+
+        return $text;
+    }
+
+    private function isProtectedName(string $name): bool
+    {
+        return str_starts_with($name, '.') || in_array(strtolower($name), self::PROTECTED_FILENAMES, true);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function allowedExtensions(string $normalizedType): array
+    {
+        return $normalizedType === 'image' ? self::IMAGE_EXTENSIONS : self::FILE_EXTENSIONS;
+    }
+
+    /**
+     * Resolves a folder given relative to the type root.
+     *
+     * Returns [real absolute path, real relative path ('' for the root itself)] of an existing
+     * directory inside the type root - whatever it is named - or null if there is no such folder
+     * (it does not exist, is hidden or resolves to somewhere outside the root).
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function resolveFolder(string $typeRoot, string $relativeFolder): ?array
+    {
+        $segments = $this->pathSegments($relativeFolder);
+        if ($segments === null) {
+            return null;
+        }
+        if ($segments === []) {
+            return [$typeRoot, ''];
+        }
+
+        $resolved = $this->pathGuard->confine($typeRoot, implode('/', $segments), true);
+        if ($resolved === null || !is_dir($resolved)) {
+            return null;
+        }
+
+        $relative = $this->relativeToRoot($typeRoot, $resolved);
+        if ($relative === null) {
+            return null;
+        }
+
+        return [$resolved, $relative];
+    }
+
+    /**
+     * Resolves a file given relative to the type root.
+     *
+     * Returns [absolute path, clean relative path] of an existing regular file inside the type
+     * root, or null if there is none that may be touched: missing, a symlink, escaping the root,
+     * hidden, or a protected system file (.htaccess etc.).
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function resolveFile(string $typeRoot, string $relativeFilePath): ?array
+    {
+        $segments = $this->pathSegments($relativeFilePath);
+        if ($segments === null || $segments === []) {
+            return null;
+        }
+
+        $lexical = $typeRoot . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $segments);
+        if (is_link($lexical)) {
+            return null;
+        }
+
+        $resolved = $this->pathGuard->confine($typeRoot, implode('/', $segments), true);
+        if ($resolved === null || !is_file($resolved)) {
+            return null;
+        }
+
+        $relative = $this->relativeToRoot($typeRoot, $resolved);
+        if ($relative === null || $relative === '') {
+            return null;
+        }
+
+        return [$resolved, $relative];
+    }
+
+    /**
+     * Splits a user-supplied relative path into segments. Null if it contains a null-byte,
+     * a dot-dot or a hidden/protected segment.
+     *
+     * @return list<string>|null
+     */
+    private function pathSegments(string $relativePath): ?array
+    {
+        if (str_contains($relativePath, "\0")) {
+            return null;
+        }
+
+        $segments = [];
+        foreach (explode('/', str_replace('\\', '/', $relativePath)) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..' || $this->isProtectedName($segment)) {
+                return null;
+            }
+            $segments[] = $segment;
+        }
+
+        return $segments;
+    }
+
+    /**
+     * Expresses a resolved path relative to the type root ('' for the root itself), using forward
+     * slashes. Null if it is not inside the root or if any of its components is hidden/protected -
+     * the check is made on the real path, whatever form the request used to spell it.
+     */
+    private function relativeToRoot(string $typeRoot, string $resolvedPath): ?string
+    {
+        if ($resolvedPath === $typeRoot) {
+            return '';
+        }
+
+        $prefix = $typeRoot . DIRECTORY_SEPARATOR;
+        if (!str_starts_with($resolvedPath, $prefix)) {
+            return null;
+        }
+
+        $segments = explode(DIRECTORY_SEPARATOR, substr($resolvedPath, strlen($prefix)));
+        foreach ($segments as $segment) {
+            if ($segment === '' || $this->isProtectedName($segment)) {
+                return null;
+            }
+        }
+
+        return implode('/', $segments);
+    }
+
+    private function uploadErrorMessage(int $error): string
+    {
+        return match ($error) {
+            UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => $this->sizeLimitMessage(),
+            UPLOAD_ERR_PARTIAL => 'The file was only partially uploaded.',
+            UPLOAD_ERR_NO_FILE => 'No file was uploaded.',
+            UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => 'The server could not store the uploaded file.',
+            default => 'File upload failed with error code ' . $error . '.',
+        };
+    }
+
+    private function sizeLimitMessage(): string
+    {
+        $label = $this->maxFileSizeLabel();
+
+        return $label === ''
+            ? 'File exceeds the allowed size limit.'
+            : 'File exceeds the allowed size limit of ' . $label . '.';
+    }
+
+    private function formatBytes(int $bytes): string
+    {
+        if ($bytes >= 1024 ** 3) {
+            return rtrim(rtrim(number_format($bytes / 1024 ** 3, 1, '.', ''), '0'), '.') . ' GB';
+        }
+        if ($bytes >= 1024 ** 2) {
+            return rtrim(rtrim(number_format($bytes / 1024 ** 2, 1, '.', ''), '0'), '.') . ' MB';
+        }
+        if ($bytes >= 1024) {
+            return rtrim(rtrim(number_format($bytes / 1024, 1, '.', ''), '0'), '.') . ' KB';
+        }
+
+        return $bytes . ' bytes';
     }
 
     private function ensureTypeRoot(string $normalizedType): string
     {
         $dir = $this->uploadsRoot . DIRECTORY_SEPARATOR . $normalizedType;
-        if (!is_dir($dir) && !@mkdir($dir, 0o750, true)) {
-            throw new RuntimeException('Could not initialize media subdirectory.');
+        if (!is_dir($dir)) {
+            if (!@mkdir($dir, self::DIR_MODE, true)) {
+                throw new RuntimeException('Could not initialize media subdirectory.');
+            }
+            @chmod($dir, self::DIR_MODE);
         }
 
         $resolved = realpath($dir);
@@ -483,26 +822,9 @@ final readonly class MediaManagerController
         }
     }
 
-    private function sanitizeRelativeFolder(string $folder): string
-    {
-        $normalized = str_replace('\\', '/', trim($folder));
-        $segments = array_filter(
-            explode('/', $normalized),
-            static fn(string $seg): bool => !in_array($seg, ['', '.', '..'], true),
-        );
-
-        $safeSegments = [];
-        foreach ($segments as $segment) {
-            $clean = $this->sanitizeSingleSegment($segment);
-            if ($clean === '') {
-                return '';
-            }
-            $safeSegments[] = $clean;
-        }
-
-        return implode('/', $safeSegments);
-    }
-
+    /**
+     * Cleans the name of a folder that is about to be created ('' if nothing usable is left).
+     */
     private function sanitizeSingleSegment(string $segment): string
     {
         $trimmed = trim($segment);
@@ -510,7 +832,11 @@ final readonly class MediaManagerController
             return '';
         }
 
-        $clean = preg_replace('/[^A-Za-z0-9._-]+/', '-', $trimmed);
+        $clean = preg_replace(
+            ['/[^A-Za-z0-9._-]+/', '/-{2,}/', '/\.{2,}/'],
+            ['-', '-', '.'],
+            $this->transliterate($trimmed),
+        );
 
         return trim((string) $clean, '.-_');
     }

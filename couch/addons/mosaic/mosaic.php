@@ -385,8 +385,8 @@
             $data = is_array( $post_val ) ? $post_val : array();
             if( count($data) ){
                 $sort_field = '_f_'.$this->name.'_sortorder';
-                if( strlen(trim($_POST[$sort_field])) ){
-                    $arr_sort = array_map( "trim", explode( ',', $_POST[$sort_field] ) );
+                if( isset($_POST[$sort_field]) && strlen(trim((string)$_POST[$sort_field])) ){
+                    $arr_sort = array_map( "trim", explode( ',', (string)$_POST[$sort_field] ) );
                     $tmp = array(); $x = 0;
                     foreach( $arr_sort as $pos ){
                         if( is_numeric($pos) && isset($data[$pos]) ){
@@ -397,37 +397,82 @@
                 }
             }
 
-            $schema = $this->_get_schema();
+            // IDs as stored in the database (normalized to integers so that they compare
+            // reliably with the posted values regardless of the DB driver's return type).
+            $selected = array();
+            foreach( (array)$this->items_selected as $cid ){
+                $selected[] = (int)$cid;
+            }
+
+            $posted_pids = array();
+            for( $x=0; $x<count($data); $x++ ){
+                if( isset($data[$x]['pid']) && $FUNCS->is_non_zero_natural($data[$x]['pid']) ){
+                    $posted_pids[] = (int)$data[$x]['pid'];
+                }
+            }
+
+            // Tiles already attached to this field are always accepted (re-posting an existing
+            // relation grants nothing, and dropping one would silently delete content).
+            // Only tiles being newly attached need to be vetted.
+            $new_pids = array_values( array_unique(array_diff($posted_pids, $selected)) );
+            $vetted = ( count($new_pids) ) ? $this->_vet_new_tiles( $new_pids ) : array();
+
+            $arr_posted = array();
+            foreach( $posted_pids as $tile_pid ){
+                if( in_array($tile_pid, $selected, true) || in_array($tile_pid, $vetted, true) ){
+                    $arr_posted[] = $tile_pid;
+                }
+            }
+
+            $this->items_deleted = array_diff( $selected, $arr_posted );
+            $this->items_inserted = array_diff( $arr_posted, $selected );
+            if( $selected !== $arr_posted ){
+                $this->modified = true;
+            }
+            $this->items_selected = $arr_posted;
+        }
+
+        // Returns the IDs of the templates the tiles of this field may belong to,
+        // or null if the field's schema does not pin its tiles to specific templates
+        // (as is the case with the page-builder, where tiles are cloned from other mosaics).
+        function _get_allowed_tpl_ids(){
             $allowed_tpl_ids = array();
+
+            $schema = $this->_get_schema();
             if( is_array($schema) ){
                 foreach( $schema as $tile ){
-                    if( !empty($tile['tpl_id']) ){
+                    if( is_array($tile) && !empty($tile['tpl_id']) ){
                         $allowed_tpl_ids[] = (int)$tile['tpl_id'];
                     }
                 }
             }
 
-            $arr_posted = array();
+            return count( $allowed_tpl_ids ) ? $allowed_tpl_ids : null;
+        }
+
+        // Given IDs of pages that are being newly attached as tiles, returns those that
+        // exist, are accessible to the current user and (where the schema defines the
+        // tile templates) belong to one of this field's tile templates.
+        function _vet_new_tiles( $pids ){
+            global $DB, $AUTH;
+
+            $pids = array_filter( array_map('intval', (array)$pids) );
+            if( !count($pids) ) return array();
+
+            $allowed_tpl_ids = $this->_get_allowed_tpl_ids();
             $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
-            for( $x=0; $x<count($data); $x++ ){
-                if( isset($data[$x]['pid']) && $FUNCS->is_non_zero_natural($data[$x]['pid']) ){
-                    $tile_pid = (int)$data[$x]['pid'];
-                    if( count($allowed_tpl_ids) ){
-                        global $DB;
-                        $rs = $DB->select( K_TBL_PAGES, array('id', 'template_id', 'access_level'), "id='".$tile_pid."'" );
-                        if( count($rs) && in_array((int)$rs[0]['template_id'], $allowed_tpl_ids, true) && (int)$rs[0]['access_level'] <= $user_level ){
-                            $arr_posted[] = $tile_pid;
-                        }
-                    }
+
+            $vetted = array();
+            $rs = $DB->select( K_TBL_PAGES, array('id', 'template_id', 'access_level'), "id IN (" . implode(',', $pids) . ")" );
+            if( is_array($rs) ){
+                foreach( $rs as $rec ){
+                    if( (int)$rec['access_level'] > $user_level ) continue;
+                    if( is_array($allowed_tpl_ids) && !in_array((int)$rec['template_id'], $allowed_tpl_ids, true) ) continue;
+                    $vetted[] = (int)$rec['id'];
                 }
             }
 
-            $this->items_deleted = array_diff( $this->items_selected, $arr_posted );
-            $this->items_inserted = array_diff( $arr_posted, $this->items_selected );
-            if( $this->items_selected !== $arr_posted ){
-                $this->modified = true;
-            }
-            $this->items_selected = $arr_posted;
+            return $vetted;
         }
 
         function is_empty(){
@@ -896,7 +941,9 @@
         static function render_created_tile_handler( $params, $node ){
             global $CTX, $PAGE, $FUNCS;
             $link = $FUNCS->generate_route( $PAGE->tpl_name, 'edit_view', array('nonce'=>$FUNCS->create_nonce('edit_page_'.$PAGE->id), 'id'=>$PAGE->id) );
-            $CTX->set( 'update_link', $link );
+            // This tag has a scope of its own which is discarded as soon as the handler returns,
+            // so the link has to be set in the global scope for the template to see it.
+            $CTX->set( 'update_link', $link, 'global' );
             $CTX->set_object( 'k_bound_page', $PAGE, 'global' );
             return KMosaic::_get_default_content( $PAGE->tpl_id, 1 );
         }

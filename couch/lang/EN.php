@@ -114,6 +114,7 @@
     $t['invite_email_subject'] = 'Your account has been created';
     $t['invite_email_msg_0'] = 'An account has been created for you on the following site';
     $t['invite_email_msg_1'] = 'Please set your password using the following single-use link:';
+    $t['invite_email_failed'] = 'The password-setup email could not be sent. Please enter a password for this user instead.';
     $t['repeat_password'] = 'Repeat Password';
     $t['repeat_password_msg'] = 'Type your new password again.';
     $t['user_name_exists'] = 'Username already exists';

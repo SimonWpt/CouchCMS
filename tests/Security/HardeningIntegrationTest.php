@@ -71,8 +71,9 @@ final class HardeningIntegrationTest extends TestCase
         $headers = SecurityHeaders::baseHeaders();
 
         self::assertSame('nosniff', $headers['X-Content-Type-Options'] ?? null);
-        self::assertSame('DENY', $headers['X-Frame-Options'] ?? null);
-        self::assertSame("frame-ancestors 'none'", $headers['Content-Security-Policy'] ?? null);
+        // same-origin framing: the admin-panel shows its own pages in iframes
+        self::assertSame('SAMEORIGIN', $headers['X-Frame-Options'] ?? null);
+        self::assertSame("frame-ancestors 'self'", $headers['Content-Security-Policy'] ?? null);
         self::assertArrayHasKey('Referrer-Policy', $headers);
 
         $noCache = SecurityHeaders::adminNoCacheHeaders();
@@ -105,9 +106,11 @@ final class HardeningIntegrationTest extends TestCase
 
         $cartPhp = file_get_contents($couchDir . '/addons/cart/cart.php');
         self::assertIsString($cartPhp);
-        self::assertStringContainsString("validate_nonce( 'kcart_action'", $cartPhp);
-        self::assertStringContainsString("create_nonce('kcart_action')", $cartPhp);
-        self::assertStringNotContainsString('kcart_action=3&amp;', $cartPhp);
+        // Cart actions are protected by an origin check: a per-session nonce cannot live in pages
+        // that are served from the page cache to every visitor.
+        self::assertStringContainsString('_is_same_site_request()', $cartPhp);
+        self::assertStringContainsString('HTTP_SEC_FETCH_SITE', $cartPhp);
+        self::assertStringNotContainsString("create_nonce('kcart_action')", $cartPhp);
 
         $installPhp = file_get_contents($couchDir . '/install.php');
         self::assertIsString($installPhp);

@@ -123,6 +123,7 @@
             }
             $CTX->set_all( $vars );
 
+            $html = '';
             foreach( $node->children as $child ){
                 $html .= $child->get_HTML();
             }

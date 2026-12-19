@@ -1437,13 +1437,13 @@
             */
             $pattern = '/([0-9]{4})(?:-([0-9]{1,2}))?(?:-([0-9]{1,2}))?(?:\s+([0-9]{1,2}))?(?:\:([0-9]{1,2}))?(?:\:([0-9]{1,2}))?/';
             preg_match( $pattern, $str, $matches );
-            $year = ($matches[1]) ? $matches[1] : '1970';
+            $year = !empty($matches[1]) ? $matches[1] : '1970';
             if( $year=='0000' ) $year = '1970';
-            $month = ($matches[2]) ? $matches[2] : '01';
-            $day = ($matches[3]) ? $matches[3] : '01';
-            $hour = ($matches[4]) ? $matches[4] : '00';
-            $min = ($matches[5]) ? $matches[5] : '00';
-            $sec = ($matches[6]) ? $matches[6] : '00';
+            $month = !empty($matches[2]) ? $matches[2] : '01';
+            $day = !empty($matches[3]) ? $matches[3] : '01';
+            $hour = !empty($matches[4]) ? $matches[4] : '00';
+            $min = !empty($matches[5]) ? $matches[5] : '00';
+            $sec = !empty($matches[6]) ? $matches[6] : '00';
 
             //return @date('Y-m-d H:i:s', @mktime($hour, $min, $sec, $month, $day, $year) ); // mktime can only handle a range of 1970 to 2038
             $iso_format = "%04d-%02d-%02d %02d:%02d:%02d";
@@ -1497,25 +1497,41 @@
             }
 
             // Convert legacy strftime format specifiers cleanly on PHP 8.5 (IntlDateFormatter when locale given)
-            $intlLocale = $locale !== '' ? preg_replace('/\..*$/', '', $locale) : 'en_US';
+            $intlLocale = $this->_resolve_intl_locale( $locale );
             $dt = (new \DateTimeImmutable('@' . $ts))->setTimezone(new \DateTimeZone(date_default_timezone_get() ?: 'UTC'));
 
-            return (string) preg_replace_callback('/%([a-zA-Z%])/', static function(array $m) use ($dt, $intlLocale, $locale): string {
-                $fmtPattern = static fn(string $pattern) => (
-                    $locale !== '' && class_exists(\IntlDateFormatter::class)
-                        ? (new \IntlDateFormatter((string)$intlLocale, \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, $dt->getTimezone()->getName(), \IntlDateFormatter::GREGORIAN, $pattern))->format($dt)
-                        : false
-                );
+            // Localised output via ICU; false when no locale was requested or ICU cannot serve it
+            $intl = static function( int $dateType, int $timeType, ?string $pattern=null ) use ( $dt, $intlLocale ){
+                if( $intlLocale === '' || !class_exists(\IntlDateFormatter::class) ) return false;
+                try{
+                    $fmt = new \IntlDateFormatter( $intlLocale, $dateType, $timeType, $dt->getTimezone()->getName(), \IntlDateFormatter::GREGORIAN, $pattern );
+                    return $fmt->format( $dt );
+                }
+                catch( \Throwable $e ){
+                    return false;
+                }
+            };
+            $fmtPattern = static fn(string $pattern) => $intl( \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, $pattern );
+
+            return (string) preg_replace_callback('/%([a-zA-Z%])/', static function(array $m) use ($dt, $intl, $fmtPattern): string {
+                $yday = (int)$dt->format('z');
+                $wday = (int)$dt->format('w');
                 return match($m[1]) {
                     '%' => '%',
                     'Y' => $dt->format('Y'),
                     'y' => $dt->format('y'),
+                    'C' => sprintf('%02d', intdiv((int)$dt->format('Y'), 100)),
+                    'G' => $dt->format('o'),
+                    'g' => substr($dt->format('o'), -2),
                     'm' => $dt->format('m'),
                     'n' => "\n",
                     't' => "\t",
                     'd' => $dt->format('d'),
                     'e' => sprintf('%2d', (int)$dt->format('j')),
-                    'j' => sprintf('%03d', (int)$dt->format('z') + 1),
+                    'j' => sprintf('%03d', $yday + 1),
+                    'V' => $dt->format('W'),
+                    'U' => sprintf('%02d', intdiv($yday + 7 - $wday, 7)),
+                    'W' => sprintf('%02d', intdiv($yday + 7 - (($wday + 6) % 7), 7)),
                     'H' => $dt->format('H'),
                     'k' => sprintf('%2d', (int)$dt->format('G')),
                     'I' => $dt->format('h'),
@@ -1527,12 +1543,15 @@
                     's' => (string)$dt->getTimestamp(),
                     'z' => $dt->format('O'),
                     'Z' => $dt->format('T'),
-                    'w' => $dt->format('w'),
+                    'w' => (string)$wday,
                     'u' => $dt->format('N'),
                     'B' => (string)($fmtPattern('MMMM') ?: $dt->format('F')),
                     'b', 'h' => (string)($fmtPattern('MMM') ?: $dt->format('M')),
                     'A' => (string)($fmtPattern('EEEE') ?: $dt->format('l')),
                     'a' => (string)($fmtPattern('EEE') ?: $dt->format('D')),
+                    'c' => (string)($intl(\IntlDateFormatter::MEDIUM, \IntlDateFormatter::MEDIUM) ?: $dt->format('D M j H:i:s Y')),
+                    'x' => (string)($intl(\IntlDateFormatter::SHORT, \IntlDateFormatter::NONE) ?: $dt->format('m/d/y')),
+                    'X' => (string)($intl(\IntlDateFormatter::NONE, \IntlDateFormatter::MEDIUM) ?: $dt->format('H:i:s')),
                     'F' => $dt->format('Y-m-d'),
                     'T' => $dt->format('H:i:s'),
                     'R' => $dt->format('H:i'),
@@ -1541,6 +1560,63 @@
                     default => $m[0],
                 };
             }, $format);
+        }
+
+        // Maps the locale names templates were written with for setlocale()/strftime()
+        // ('french', 'german', 'de_DE.UTF-8', 'fr_FR@euro', 'deu' ...) to an ICU locale id.
+        // Returns '' when no locale was requested or the name is not usable.
+        function _resolve_intl_locale( $locale ){
+            $locale = trim( (string)$locale );
+            if( $locale === '' ) return '';
+
+            // setlocale() accepts a comma-separated list of fall-backs; take the first usable entry
+            foreach( explode(',', $locale) as $candidate ){
+                $candidate = trim( $candidate );
+                $candidate = (string)preg_replace( '/[.@].*$/', '', $candidate ); // drop charset / modifier
+                if( $candidate === '' ) continue;
+
+                static $names = array(
+                    'c'=>'en_US', 'posix'=>'en_US', 'english'=>'en_US', 'american'=>'en_US', 'enu'=>'en_US', 'eng'=>'en_GB',
+                    'german'=>'de_DE', 'deutsch'=>'de_DE', 'deu'=>'de_DE', 'ger'=>'de_DE',
+                    'french'=>'fr_FR', 'francais'=>'fr_FR', 'fra'=>'fr_FR', 'fre'=>'fr_FR',
+                    'spanish'=>'es_ES', 'espanol'=>'es_ES', 'esp'=>'es_ES', 'spa'=>'es_ES',
+                    'italian'=>'it_IT', 'italiano'=>'it_IT', 'ita'=>'it_IT',
+                    'dutch'=>'nl_NL', 'nederlands'=>'nl_NL', 'nld'=>'nl_NL',
+                    'portuguese'=>'pt_PT', 'ptg'=>'pt_PT', 'brazilian'=>'pt_BR', 'ptb'=>'pt_BR',
+                    'russian'=>'ru_RU', 'rus'=>'ru_RU', 'polish'=>'pl_PL', 'plk'=>'pl_PL',
+                    'swedish'=>'sv_SE', 'sve'=>'sv_SE', 'danish'=>'da_DK', 'dan'=>'da_DK',
+                    'norwegian'=>'nb_NO', 'nor'=>'nb_NO', 'finnish'=>'fi_FI', 'fin'=>'fi_FI',
+                    'czech'=>'cs_CZ', 'csy'=>'cs_CZ', 'hungarian'=>'hu_HU', 'hun'=>'hu_HU',
+                    'greek'=>'el_GR', 'ell'=>'el_GR', 'turkish'=>'tr_TR', 'trk'=>'tr_TR',
+                    'romanian'=>'ro_RO', 'bulgarian'=>'bg_BG', 'croatian'=>'hr_HR', 'slovak'=>'sk_SK',
+                    'slovenian'=>'sl_SI', 'ukrainian'=>'uk_UA', 'japanese'=>'ja_JP', 'chinese'=>'zh_CN', 'korean'=>'ko_KR',
+                );
+                $key = strtolower( (string)preg_replace('/[_-].*$/', '', $candidate) ); // 'german_germany' -> 'german'
+                if( isset($names[$key]) && !preg_match('/^[a-z]{2,3}([_-][A-Za-z]{2})?$/', $candidate) ){
+                    return $names[$key];
+                }
+                if( isset($names[strtolower($candidate)]) ){
+                    return $names[strtolower($candidate)];
+                }
+
+                if( preg_match('/^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*$/', $candidate) ){
+                    $canonical = class_exists(\Locale::class) ? \Locale::canonicalize( str_replace('-', '_', $candidate) ) : $candidate;
+                    if( is_string($canonical) && $canonical !== '' ){
+                        // ICU silently falls back to its root locale for unknown ids; skip those so the
+                        // next entry of the list gets its chance
+                        static $known = null;
+                        if( $known === null ){
+                            $known = class_exists(\ResourceBundle::class) ? (array)\ResourceBundle::getLocales('') : array();
+                        }
+                        $lang = strtolower( (string)preg_replace('/_.*$/', '', $canonical) );
+                        if( !count($known) || in_array($canonical, $known, true) || in_array($lang, $known, true) ){
+                            return $canonical;
+                        }
+                    }
+                }
+            }
+
+            return '';
         }
 
         function get_link( $masterpage ){
@@ -1716,7 +1792,7 @@
             global $DB, $FUNCS;
 
             //$rs = $DB->select( K_TBL_TEMPLATES, array('name'), 'clonable=1 AND executable=1' );
-            $rs = $DB->select( K_TBL_TEMPLATES, array('name', 'custom_params'), "hidden < 2 and (ISNULL(type) || type='')" );
+            $rs = $DB->select( K_TBL_TEMPLATES, array('name', 'custom_params'), "hidden < 2 and (type IS NULL OR type='')" );
             if( count($rs) ){
                 foreach( $rs as $key=>$val ){
                     $is_index = 0;
@@ -1861,7 +1937,7 @@
             $link2 = explode( '?', $link2[0] );
             $link2 = $link2[0];
 
-            $rs = $DB->select( K_TBL_TEMPLATES, array('name'), "ISNULL(type) || type=''" );
+            $rs = $DB->select( K_TBL_TEMPLATES, array('name'), "(type IS NULL OR type='')" );
             if( count($rs) ){
                 foreach( $rs as $key=>$val ){
                     $is_index = 0;
@@ -2211,14 +2287,14 @@
 
         // -2, -1, 0, 1, 2 etc.
         static function is_int( $str ){
-            $str = trim( $str );
+            $str = trim( (string)$str );
             if( !strlen($str) ) return 0;
             return (preg_match("/^[\+\-]?[0-9]+$/", $str)) ? 1 : 0;
         }
 
         // 0, 1, 2 etc.
         static function is_natural( $str ){
-            $str = trim( $str );
+            $str = trim( (string)$str );
             if( !strlen($str) ) return 0;
             return (preg_match("/[^0-9]/", $str)) ? 0 : 1;
         }
@@ -2888,16 +2964,25 @@ OUT;
                 }
             }
 
+            // Wraps every occurrence of every keyword in <b>..</b>, but only in text (never inside a tag),
+            // in a single pass so that the inserted markup is not matched again.
             $highlight_text = static function( string $text, array $kws ): string {
-                foreach( $kws as $kw ){
-                    $pattern = '/(>[^<]*?)(' . preg_quote($kw, '/') . ')/iu';
-                    $wrapped = '>' . $text;
-                    $replaced = preg_replace($pattern, '$1<b>$2</b>', $wrapped);
-                    if( is_string($replaced) ){
-                        $text = substr($replaced, 1);
+                if( !count($kws) ) return $text;
+
+                usort( $kws, static fn( string $a, string $b ): int => strlen($b) <=> strlen($a) ); // longest first
+                $alternatives = implode( '|', array_map(static fn( string $kw ): string => preg_quote($kw, '/'), $kws) );
+                $parts = preg_split( '/(<[^>]*>)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE );
+                if( $parts === false ) return $text;
+
+                foreach( $parts as $i => $part ){
+                    if( $part === '' || $part[0] === '<' ) continue;
+                    $replaced = preg_replace( '/(' . $alternatives . ')/iu', '<b>$1</b>', $part );
+                    if( !is_string($replaced) ){ // invalid UTF-8: retry byte-wise
+                        $replaced = preg_replace( '/(' . $alternatives . ')/i', '<b>$1</b>', $part );
                     }
+                    if( is_string($replaced) ) $parts[$i] = $replaced;
                 }
-                return $text;
+                return implode( '', $parts );
             };
 
             if( $in_title ){
@@ -3568,11 +3653,11 @@ OUT;
                     }
                 }
 
+                $html = '';
                 if( !$selected_template ){
                     $html = "No renderable template found for '$name'";
                 }
 
-                $html = '';
                 if( !$html ){
                     $html = @file_get_contents( $selected_template );
                     if( strlen($html)  ){
@@ -4112,7 +4197,7 @@ OUT;
                 else{
 
                     // clean up temp uploaded files
-                    if( is_array($post_data) ){
+                    if( isset($post_data) && is_array($post_data) ){
                         foreach( $post_data as $v ){
                             if( is_string($v) && isset($v[0]) && $v[0]=='@' ){ @unlink( substr( $v, 1 ) ); }
                         }
@@ -4249,7 +4334,8 @@ OUT;
                 return $var;
             }
             else{
-                return $this->unserialize( @unserialize($var), 1 );
+                // data only: never let stored values instantiate objects
+                return $this->unserialize( is_string($var) ? @unserialize($var, array('allowed_classes'=>false)) : false, 1 );
             }
         }
 
@@ -4299,14 +4385,118 @@ OUT;
             );
             $arr = array();
             if( is_array($exifdata) && count($exifdata) ){
+                // exif_read_data( .., true ) returns the tags grouped in sections (IFD0, EXIF, COMPUTED ..)
+                // under their official names; bring them into the flat, legacy shape first.
+                $sectioned = false;
+                foreach( array('IFD0', 'EXIF', 'COMPUTED', 'FILE') as $section ){
+                    if( isset($exifdata[$section]) && is_array($exifdata[$section]) ){ $sectioned = true; break; }
+                }
+                if( $sectioned ){
+                    $exifdata = $this->_normalize_native_exif( $exifdata );
+                }
+
                 $count = count( $accepted );
                 for( $x=0; $x<$count; $x++ ){
-                    if( isset($exifdata[$accepted[$x]]) ){
+                    if( isset($exifdata[$accepted[$x]]) && is_scalar($exifdata[$accepted[$x]]) && $exifdata[$accepted[$x]] !== '' ){
                         $arr[$accepted[$x]] = $exifdata[$accepted[$x]];
                     }
                 }
             }
             return $arr;
+        }
+
+        // Maps the output of PHP's exif_read_data() to the keys (and roughly the formatting) that the
+        // formerly bundled phpExifReader produced, so that templates using <cms:exif /> keep working.
+        function _normalize_native_exif( $raw ){
+            $ifd0 = ( isset($raw['IFD0']) && is_array($raw['IFD0']) ) ? $raw['IFD0'] : array();
+            $exif = ( isset($raw['EXIF']) && is_array($raw['EXIF']) ) ? $raw['EXIF'] : array();
+            $comp = ( isset($raw['COMPUTED']) && is_array($raw['COMPUTED']) ) ? $raw['COMPUTED'] : array();
+
+            $text = static function( $v ){
+                if( is_array($v) ) $v = reset( $v );
+                if( !is_scalar($v) ) return '';
+                $v = trim( (string)$v, " \t\n\r\0\x0B" );
+                if( $v === '' ) return '';
+                if( !mb_check_encoding($v, 'UTF-8') ) $v = mb_convert_encoding( $v, 'UTF-8', 'ISO-8859-1' );
+                $v = (string)preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $v );
+                return mb_substr( $v, 0, 255, 'UTF-8' );
+            };
+            $num = static function( $v ){ // EXIF rationals arrive as "num/den"
+                if( is_array($v) ) $v = reset( $v );
+                if( is_int($v) || is_float($v) ) return (float)$v;
+                if( !is_string($v) || $v === '' ) return null;
+                if( preg_match('~^\s*(-?\d+(?:\.\d+)?)\s*/\s*(-?\d+(?:\.\d+)?)\s*$~', $v, $m) ){
+                    return ( (float)$m[2] == 0.0 ) ? null : (float)$m[1] / (float)$m[2];
+                }
+                return is_numeric( $v ) ? (float)$v : null;
+            };
+            $pick = static function( $v, array $names ) use ( $num ){
+                $n = $num( $v );
+                if( $n === null ) return '';
+                return $names[(int)$n] ?? (string)(int)$n;
+            };
+            $trim = static fn( float $f, int $dec=2 ): string => rtrim( rtrim(number_format($f, $dec, '.', ''), '0'), '.' );
+
+            $out = array();
+            $out['make'] = $text( $ifd0['Make'] ?? '' );
+            $out['model'] = $text( $ifd0['Model'] ?? '' );
+            $out['software'] = $text( $ifd0['Software'] ?? '' );
+            $out['copyright'] = $text( $ifd0['Copyright'] ?? ($comp['Copyright'] ?? '') );
+            $out['exifComment'] = $text( $comp['UserComment'] ?? '' );
+            $out['DateTime'] = $text( $exif['DateTimeOriginal'] ?? ($ifd0['DateTime'] ?? '') );
+            $out['dateTimeDigitized'] = $text( $exif['DateTimeDigitized'] ?? '' );
+            $out['exifVersion'] = $text( $exif['ExifVersion'] ?? '' );
+            $out['flashpixVersion'] = $text( $exif['FlashPixVersion'] ?? '' );
+            $out['Width'] = isset( $comp['Width'] ) ? (int)$comp['Width'] : '';
+            $out['Height'] = isset( $comp['Height'] ) ? (int)$comp['Height'] : '';
+            $out['color'] = isset( $comp['IsColor'] ) ? ( $comp['IsColor'] ? 'Color' : 'Black and white' ) : '';
+            $out['orientation'] = $pick( $ifd0['Orientation'] ?? '', array(1=>'Normal (O deg)', 2=>'Mirrored', 3=>'Upsidedown', 4=>'Upsidedown Mirrored', 5=>'90 deg CW Mirrored', 6=>'90 deg CCW', 7=>'90 deg CCW Mirrored', 8=>'90 deg CW') );
+            $out['resolutionUnit'] = $pick( $ifd0['ResolutionUnit'] ?? '', array(1=>'No Unit', 2=>'Inch', 3=>'Centimeter') );
+            foreach( array('xResolution'=>'XResolution', 'yResolution'=>'YResolution') as $k=>$tag ){
+                $n = $num( $ifd0[$tag] ?? '' );
+                $out[$k] = ( $n === null ) ? '' : $trim( $n );
+            }
+            if( $out['xResolution'] !== '' && $out['yResolution'] !== '' ){
+                $out['resolution'] = $out['xResolution'] . 'x' . $out['yResolution'] . ( $out['resolutionUnit'] !== '' ? ' ' . $out['resolutionUnit'] : '' );
+            }
+            $out['YCbCrPositioning'] = $pick( $ifd0['YCbCrPositioning'] ?? '', array(1=>'Center of Pixel Array', 2=>'Datum Point') );
+
+            $n = $num( $exif['ExposureTime'] ?? '' );
+            if( $n !== null && $n > 0 ){
+                $out['exposureTime'] = $trim( $n, 3 ) . ' s' . ( $n < 1 ? ' (1/' . (int)round(1 / $n) . ')' : '' );
+            }
+            $n = $num( $exif['FNumber'] ?? '' );
+            if( $n !== null && $n > 0 ) $out['fnumber'] = 'f/' . $trim( $n, 1 );
+            $n = $num( $exif['ApertureValue'] ?? ($exif['MaxApertureValue'] ?? '') );
+            if( $n !== null ) $out['aperture'] = 'f/' . $trim( pow(2, $n / 2), 1 ); // APEX value
+            elseif( isset($out['fnumber']) ) $out['aperture'] = $out['fnumber'];
+            $n = $num( $exif['FocalLength'] ?? '' );
+            if( $n !== null && $n > 0 ) $out['focalLength'] = $trim( $n, 1 ) . ' mm';
+            $n = $num( $exif['SubjectDistance'] ?? '' );
+            if( $n !== null ) $out['focusDistance'] = ( $n < 0 ) ? 'Infinite' : $trim( $n ) . ' m';
+            $n = $num( $exif['ExposureBiasValue'] ?? '' );
+            if( $n !== null ) $out['exposureBias'] = $trim( $n ) . ' EV';
+            $n = $num( $exif['DigitalZoomRatio'] ?? '' );
+            if( $n !== null && $n > 0 ) $out['zoomRatio'] = $trim( $n ) . 'x';
+            $iso = $exif['ISOSpeedRatings'] ?? ( $exif['PhotographicSensitivity'] ?? '' );
+            $n = $num( $iso );
+            if( $n !== null ) $out['isoEquiv'] = (int)$n;
+            $n = $num( $exif['Flash'] ?? '' );
+            if( $n !== null ) $out['flashUsed'] = ( ((int)$n) & 1 ) ? 'Yes' : 'No';
+
+            $out['exposure'] = $pick( $exif['ExposureProgram'] ?? '', array(0=>'Not defined', 1=>'Manual', 2=>'Program (auto)', 3=>'Aperture priority (semi-auto)', 4=>'Shutter priority (semi-auto)', 5=>'Creative program', 6=>'Action program', 7=>'Portrait mode', 8=>'Landscape mode') );
+            $out['exposureMode'] = $pick( $exif['ExposureMode'] ?? '', array(0=>'Auto Exposure', 1=>'Manual Exposure', 2=>'Auto Bracket') );
+            $out['meteringMode'] = $pick( $exif['MeteringMode'] ?? '', array(0=>'Unknown', 1=>'Average', 2=>'Center Weighted Average', 3=>'Spot', 4=>'Multi Spot', 5=>'Pattern', 6=>'Partial', 255=>'Other') );
+            $out['whiteBalance'] = $pick( $exif['WhiteBalance'] ?? '', array(0=>'Auto', 1=>'Manual') );
+            $out['customRendered'] = $pick( $exif['CustomRendered'] ?? '', array(0=>'Normal Process', 1=>'Custom Process') );
+            $out['screenCaptureType'] = $pick( $exif['SceneCaptureType'] ?? '', array(0=>'Standard', 1=>'Landscape', 2=>'Portrait', 3=>'Night Scene') );
+            $out['gainControl'] = $pick( $exif['GainControl'] ?? '', array(0=>'None', 1=>'Low Gain Up', 2=>'High Gain Up', 3=>'Low Gain Down', 4=>'High Gain Down') );
+            $out['contrast'] = $pick( $exif['Contrast'] ?? '', array(0=>'Normal', 1=>'Soft', 2=>'Hard') );
+            $out['saturation'] = $pick( $exif['Saturation'] ?? '', array(0=>'Normal', 1=>'Low Saturation', 2=>'High Saturation') );
+            $out['sharpness'] = $pick( $exif['Sharpness'] ?? '', array(0=>'Normal', 1=>'Soft', 2=>'Hard') );
+            $out['distanceRange'] = $pick( $exif['SubjectDistanceRange'] ?? '', array(0=>'Unknown', 1=>'Macro', 2=>'Close View', 3=>'Distant View') );
+
+            return $out;
         }
 
         function is_ajax(){

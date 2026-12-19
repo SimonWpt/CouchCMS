@@ -180,81 +180,300 @@ COUCH.browseChooseFile = function( $button, file ) {
     $.magnificPopup.close();
 };
 
+/* @couch-quill:start */
 /**
- * Quill richtext editor registry and helpers
+ * Quill richtext editor registry and helpers.
+ *
+ * NOTE: everything between the "@couch-quill" markers has to remain self-contained plain JS
+ * that needs nothing but window.Quill - couch/field.php (KField::_quill_helper_js) emits this
+ * very block inline on front-end pages (DataBound forms, inline editing) where neither this
+ * file nor jQuery is available.
  */
-COUCH.quillInstances = COUCH.quillInstances || {};
+( function( window, document ) {
+    var COUCH = window.COUCH = window.COUCH || {};
 
-COUCH.initQuill = function( textareaId ) {
-    var textarea = document.getElementById( textareaId );
-    var container = document.getElementById( textareaId + "_quill" );
-    if ( !textarea || !container || !window.Quill || COUCH.quillInstances[ textareaId ] ) {
-        return;
-    }
+    COUCH.quillInstances = COUCH.quillInstances || {};
 
-    var config = {};
-    try {
-        config = JSON.parse( textarea.getAttribute( "data-k-quill" ) || "{}" );
-    } catch ( e ) {}
+    /**
+     * One-time global configuration of Quill (has to run before any editor is created).
+     * @return {Boolean} false if Quill is not available
+     */
+    COUCH.quillSetup = function() {
+        var Quill = window.Quill;
+        if ( !Quill ) return false;
+        if ( Quill.__couchSetup ) return true;
+        Quill.__couchSetup = true;
 
-    var quill = new window.Quill( container, {
-        theme: "snow",
-        modules: {
-            toolbar: {
-                container: config.toolbar || [ [ "bold", "italic", "underline" ], [ "link" ], [ "clean" ] ],
-                handlers: config.browseUrl ? {
-                    image: function() {
-                        COUCH._activeQuillTarget = { quill: quill, range: quill.getSelection( true ) };
-                        $.magnificPopup.open({
-                            items: { src: config.browseUrl },
-                            type: "iframe",
-                            closeOnBgClick: false
-                        });
-                    }
-                } : {}
+        // By default Quill expresses alignment and text direction through classes ("ql-align-center",
+        // "ql-direction-rtl") that mean nothing on pages that do not load Quill's stylesheet (i.e. the
+        // public site). Use the inline-style variants instead. Content saved earlier with the classes
+        // is still recognized when loaded and gets converted upon the next edit.
+        try {
+            Quill.register( "formats/align", Quill.import( "attributors/style/align" ), true );
+            Quill.register( "formats/direction", Quill.import( "attributors/style/direction" ), true );
+        } catch ( e ) {
+            if ( window.console ) console.error( e );
+        }
+
+        return true;
+    };
+
+    /**
+     * Quill (2.0.x) getSemanticHTML() returns every single space as "&nbsp;".
+     * Turns those back into ordinary spaces (only every other one in a run of several spaces
+     * remains non-breaking so that the run is not collapsed) while real no-break spaces typed
+     * or pasted into the text (which Quill returns as the U+00A0 character) are kept as "&nbsp;".
+     * @param  {String} html
+     * @return {String}
+     */
+    COUCH.quillCleanHTML = function( html ) {
+        var out = "", len = html.length, i = 0, run = 0, inTag = false, quote = "", ch;
+
+        while ( i < len ) {
+            ch = html.charAt( i );
+
+            if ( inTag ) {
+                if ( quote ) {
+                    if ( ch === quote ) quote = "";
+                } else if ( ch === "\"" || ch === "'" ) {
+                    quote = ch;
+                } else if ( ch === ">" ) {
+                    inTag = false;
+                }
+                out += ch;
+                i++;
+                continue;
+            }
+
+            if ( ch === "&" && html.substr( i, 6 ) === "&nbsp;" ) {
+                out += ( run % 2 ) ? "&nbsp;" : " ";
+                run++;
+                i += 6;
+                continue;
+            }
+            run = 0;
+
+            if ( ch === "<" ) {
+                inTag = true;
+                out += ch;
+            } else if ( ch === "\u00a0" ) {
+                out += "&nbsp;";
+            } else {
+                out += ch;
+            }
+            i++;
+        }
+
+        return out;
+    };
+
+    /**
+     * Get the HTML of an editor in the form it should be saved.
+     * @param  {Quill}   quill
+     * @param  {Boolean} [allowEmpty] - return "" if the editor holds nothing visible (default true)
+     * @return {String}
+     */
+    COUCH.quillGetHTML = function( quill, allowEmpty ) {
+        if ( allowEmpty !== false && quill.getText().trim() === "" && !quill.root.querySelector( "img,video,iframe" ) ) {
+            return "";
+        }
+
+        return quill.getSemanticHTML ? COUCH.quillCleanHTML( quill.getSemanticHTML() ) : quill.root.innerHTML;
+    };
+
+    /**
+     * Load HTML into an editor without it counting as an edit.
+     *
+     * Quill (2.0.x) silently turns every no-break space into an ordinary space while converting
+     * HTML - to keep the real ones, they are hidden behind a placeholder during the conversion.
+     * @param {Quill}  quill
+     * @param {String} html
+     */
+    COUCH.quillSetHTML = function( quill, html ) {
+        var NBSP = "\u00a0", placeholder = "", delta, code, doc, walker, node;
+
+        html = String( html );
+        if ( /\u00a0|&nbsp;|&#0*160;|&#x0*a0;|&NonBreakingSpace;/i.test( html ) && window.DOMParser && document.createTreeWalker ) {
+            // a (private use) character that does not occur in the content
+            for ( code = 0xE000; code < 0xE100; code++ ) {
+                if ( html.indexOf( String.fromCharCode( code ) ) === -1 ) {
+                    placeholder = String.fromCharCode( code );
+                    break;
+                }
             }
         }
-    });
 
-    if ( config.rtl ) {
-        quill.format( "direction", "rtl" );
-        quill.format( "align", "right" );
-    }
-
-    if ( textarea.value ) {
-        quill.clipboard.dangerouslyPasteHTML( textarea.value );
-    }
-
-    textarea.dataset.kDirty = "0";
-    quill.on( "text-change", function( delta, oldDelta, source ) {
-        if ( source === "user" ) {
-            textarea.dataset.kDirty = "1";
-        }
-        var html = quill.getSemanticHTML ? quill.getSemanticHTML() : quill.root.innerHTML;
-        if ( quill.getText().trim() === "" && !quill.root.querySelector( "img,video,iframe" ) ) {
-            html = "";
-        }
-        textarea.value = html;
-    });
-
-    COUCH.quillInstances[ textareaId ] = quill;
-
-    if ( !COUCH._quillMessageBound ) {
-        COUCH._quillMessageBound = true;
-        window.addEventListener( "message", function( ev ) {
-            if ( ev.origin !== window.location.origin || !ev.data || ev.data.type !== "couch_media_selected" ) {
-                return;
+        if ( placeholder ) {
+            doc = new window.DOMParser().parseFromString( html, "text/html" );
+            walker = doc.createTreeWalker( doc.body, 4 /* NodeFilter.SHOW_TEXT */ );
+            while ( ( node = walker.nextNode() ) ) {
+                if ( node.data.indexOf( NBSP ) !== -1 ) {
+                    node.data = node.data.split( NBSP ).join( placeholder );
+                }
             }
-            if ( COUCH._activeQuillTarget && COUCH._activeQuillTarget.quill && ev.data.url ) {
-                var target = COUCH._activeQuillTarget;
-                var idx = target.range ? target.range.index : target.quill.getLength();
-                target.quill.insertEmbed( idx, "image", ev.data.url, "user" );
-                COUCH._activeQuillTarget = null;
-                $.magnificPopup.close();
+
+            delta = quill.clipboard.convert( { html: doc.body.innerHTML, text: "" } );
+            delta = new ( window.Quill.import( "delta" ) )( JSON.parse( JSON.stringify( delta.ops ).split( placeholder ).join( NBSP ) ) );
+        } else {
+            delta = quill.clipboard.convert( { html: html, text: "" } );
+        }
+
+        quill.setContents( delta, "silent" );
+        if ( quill.history && quill.history.clear ) {
+            quill.history.clear(); // loading content is not something to undo
+        }
+    };
+
+    /**
+     * Copy the content of editors into their textareas.
+     * Only editors actually modified by the user are copied - the others leave their textareas
+     * untouched so that unedited content gets submitted exactly the way it was stored.
+     * @param {String} [textareaId] - limit to one editor
+     */
+    COUCH.syncQuill = function( textareaId ) {
+        var id, quill, state;
+
+        for ( id in COUCH.quillInstances ) {
+            if ( !Object.prototype.hasOwnProperty.call( COUCH.quillInstances, id ) ) continue;
+            if ( typeof textareaId === "string" && textareaId !== id ) continue;
+
+            quill = COUCH.quillInstances[ id ];
+            state = quill && quill.__couch;
+            if ( state && state.edited && state.textarea ) {
+                state.textarea.value = COUCH.quillGetHTML( quill );
+            }
+        }
+    };
+
+    /**
+     * Open/close the media browser used to pick images for an editor
+     */
+    COUCH.quillOpenBrowser = function( url ) {
+        var $ = window.jQuery, overlay, frame, close;
+
+        if ( $ && $.magnificPopup && $.magnificPopup.open ) {
+            $.magnificPopup.open({
+                items: { src: url },
+                type: "iframe",
+                closeOnBgClick: false
+            });
+            return;
+        }
+
+        COUCH.quillCloseBrowser();
+
+        overlay = document.createElement( "div" );
+        overlay.id = "k-quill-browser";
+        overlay.style.cssText = "position:fixed;top:0;right:0;bottom:0;left:0;z-index:100000;background:rgba(0,0,0,.6);";
+
+        frame = document.createElement( "iframe" );
+        frame.src = url;
+        frame.style.cssText = "position:absolute;top:5%;left:5%;width:90%;height:90%;border:0;background:#fff;";
+
+        close = document.createElement( "button" );
+        close.type = "button";
+        close.textContent = "\u00d7";
+        close.setAttribute( "aria-label", "Close" );
+        close.style.cssText = "position:absolute;top:1%;right:5%;font-size:24px;line-height:1;color:#fff;background:none;border:0;cursor:pointer;";
+        close.addEventListener( "click", COUCH.quillCloseBrowser );
+
+        overlay.appendChild( frame );
+        overlay.appendChild( close );
+        document.body.appendChild( overlay );
+    };
+
+    COUCH.quillCloseBrowser = function() {
+        var $ = window.jQuery, overlay = document.getElementById( "k-quill-browser" );
+
+        if ( overlay && overlay.parentNode ) {
+            overlay.parentNode.removeChild( overlay );
+        } else if ( $ && $.magnificPopup && $.magnificPopup.close ) {
+            $.magnificPopup.close();
+        }
+    };
+
+    /**
+     * Turn a richtext textarea (rendered by KField::_render_richtext) into a Quill editor
+     * @param {String} textareaId
+     */
+    COUCH.initQuill = function( textareaId ) {
+        var textarea = document.getElementById( textareaId );
+        var container = document.getElementById( textareaId + "_quill" );
+        var existing = COUCH.quillInstances[ textareaId ];
+
+        if ( !textarea || !container || !COUCH.quillSetup() ) return;
+        if ( existing && existing.root && document.documentElement.contains( existing.root ) ) return;
+
+        var config = {};
+        try {
+            config = JSON.parse( textarea.getAttribute( "data-k-quill" ) || "{}" ) || {};
+        } catch ( e ) {}
+
+        var quill, handlers = {};
+        if ( config.browseUrl ) {
+            handlers.image = function() {
+                COUCH._activeQuillTarget = { quill: quill, range: quill.getSelection( true ) };
+                COUCH.quillOpenBrowser( config.browseUrl );
+            };
+        }
+
+        quill = new window.Quill( container, {
+            theme: "snow",
+            modules: {
+                toolbar: {
+                    container: config.toolbar || [ [ "bold", "italic", "underline" ], [ "link" ], [ "clean" ] ],
+                    handlers: handlers
+                }
             }
         });
-    }
-};
+
+        // The textarea is the single source of truth: it keeps the stored value, byte for byte,
+        // until the user actually changes something in the editor.
+        var state = quill.__couch = { textarea: textarea, edited: false };
+        textarea.dataset.kDirty = "0";
+
+        if ( textarea.value ) {
+            COUCH.quillSetHTML( quill, textarea.value );
+        } else if ( config.rtl ) {
+            quill.formatLine( 0, 1, { direction: "rtl", align: "right" }, "silent" );
+        }
+
+        quill.on( "text-change", function( delta, oldDelta, source ) {
+            if ( source === "user" ) {
+                state.edited = true;
+                textarea.dataset.kDirty = "1";
+            }
+            if ( state.edited ) {
+                textarea.value = COUCH.quillGetHTML( quill );
+            }
+        });
+
+        COUCH.quillInstances[ textareaId ] = quill;
+
+        // make sure the content is up-to-date when the form gets submitted
+        if ( textarea.form && !textarea.form.__couchQuillSubmit ) {
+            textarea.form.__couchQuillSubmit = true;
+            textarea.form.addEventListener( "submit", function() { COUCH.syncQuill(); }, true );
+        }
+
+        if ( !COUCH._quillMessageBound ) {
+            COUCH._quillMessageBound = true;
+            window.addEventListener( "message", function( ev ) {
+                if ( ev.origin !== window.location.origin || !ev.data || ev.data.type !== "couch_media_selected" ) {
+                    return;
+                }
+                if ( COUCH._activeQuillTarget && COUCH._activeQuillTarget.quill && ev.data.url ) {
+                    var target = COUCH._activeQuillTarget;
+                    var idx = target.range ? target.range.index : target.quill.getLength();
+                    target.quill.insertEmbed( idx, "image", String( ev.data.url ), "user" );
+                    COUCH._activeQuillTarget = null;
+                    COUCH.quillCloseBrowser();
+                }
+            });
+        }
+    };
+})( window, document );
+/* @couch-quill:end */
 
 /**
  * Plupload bulk file upload finish
@@ -779,20 +998,9 @@ COUCH.toggleSidebar = $.debounce(function() {
  * Update rich text form content
  */
 COUCH.updateRichTextContent = function() {
-    if ( COUCH.quillInstances ) {
-        for ( var id in COUCH.quillInstances ) {
-            if ( Object.prototype.hasOwnProperty.call( COUCH.quillInstances, id ) ) {
-                var quill = COUCH.quillInstances[ id ];
-                var textarea = document.getElementById( id );
-                if ( quill && textarea ) {
-                    var html = quill.getSemanticHTML ? quill.getSemanticHTML() : quill.root.innerHTML;
-                    if ( quill.getText().trim() === "" && !quill.root.querySelector( "img,video,iframe" ) ) {
-                        html = "";
-                    }
-                    textarea.value = html;
-                }
-            }
-        }
+    // Quill: only editors the user has actually modified are copied into their textareas
+    if ( COUCH.syncQuill ) {
+        COUCH.syncQuill();
     }
 
     if ( window.nicEditors ) {

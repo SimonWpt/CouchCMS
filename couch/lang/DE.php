@@ -117,6 +117,7 @@
     $t['invite_email_subject'] = 'Ihr Benutzerkonto wurde erstellt';
     $t['invite_email_msg_0'] = 'Für Sie wurde ein Benutzerkonto auf der folgenden Website erstellt';
     $t['invite_email_msg_1'] = 'Bitte legen Sie Ihr Passwort über den folgenden einmaligen Link fest:';
+    $t['invite_email_failed'] = 'Die E-Mail zum Festlegen des Passworts konnte nicht gesendet werden. Bitte vergeben Sie stattdessen ein Passwort für diesen Benutzer.';
     $t['repeat_password'] = 'Passwort wiederholen';
     $t['repeat_password_msg'] = 'Geben Sie Ihr neues Passwort erneut ein.';
     $t['user_name_exists'] = 'Benutzername bereits vorhanden';

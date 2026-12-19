@@ -87,6 +87,9 @@
             $page_id = null;
             $folder_id = null;
             $archive_date = null;
+            $next_archive_date = null;
+            $year = $month = $day = null;
+            $is_archive_day_view = $is_archive_month_view = $is_archive_year_view = 0;
             $page_name = null;
             $folder_name = null;
             $comment_id = null;
@@ -330,7 +333,7 @@
             $FUNCS->dispatch_event( 'alter_final_page_output', array(&$html, &$PAGE, &$k_cache_file, &$redirect_url, &$content_type_header) );
 
             // See if ouput needs to be cached
-            if( $k_cache_file && strlen( trim($html) ) && !$PAGE->no_cache ){
+            if( $k_cache_file && strlen( trim($html) ) && empty($PAGE->no_cache) ){
                 $handle = @fopen( $k_cache_file, 'c' );
                 if( $handle ){
                     if( $redirect_url ){
@@ -354,10 +357,18 @@
                         }
 
                     }
-                    if( flock($handle, LOCK_EX) ){
+                    // Output that is not valid UTF-8 (a template serving another charset, binary data ..)
+                    // cannot be represented in JSON as is; store it base64-encoded instead of failing the request.
+                    $cache_payload = json_encode( $pg );
+                    if( $cache_payload === false && isset($pg['cached_html']) ){
+                        $pg['cached_html_b64'] = base64_encode( (string)$pg['cached_html'] );
+                        unset( $pg['cached_html'] );
+                        $cache_payload = json_encode( $pg, JSON_INVALID_UTF8_SUBSTITUTE );
+                    }
+                    if( is_string($cache_payload) && flock($handle, LOCK_EX) ){
                         ftruncate( $handle, 0 );
                         rewind( $handle );
-                        fwrite( $handle, json_encode( $pg, JSON_THROW_ON_ERROR ) );
+                        fwrite( $handle, $cache_payload );
                         fflush( $handle );
                         flock( $handle, LOCK_UN );
                     }

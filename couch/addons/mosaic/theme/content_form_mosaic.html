@@ -1,5 +1,5 @@
 <cms:if "<cms:gpc 'close' method='get' />" >
-    <cms:capture into='mosaic_tile_html' scope='parent'><cms:mosaic_render_created_tile /></cms:capture>
+    <cms:capture into='mosaic_tile_html' scope='global'><cms:mosaic_render_created_tile /></cms:capture>
     <cms:hide>
         <cms:admin_add_js>
             $(function(){

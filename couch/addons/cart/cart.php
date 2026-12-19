@@ -155,7 +155,7 @@
         function get_custom_var ($key ){ // Used by 'cms:pp_custom_var' tag
             $key = trim( $key );
             if( $key ){
-                return $this->custom_vars[$key];
+                return isset( $this->custom_vars[$key] ) ? $this->custom_vars[$key] : '';
             }
         }
 
@@ -223,8 +223,12 @@
                 if( $FUNCS->is_error($cur_tpl) || $cur_tpl!=$this->config['tpl_cart']) return;
 
                 $action = (int)$_GET['kcart_action'];
-                $nonce = (string)( $_POST['nonce'] ?? ($_GET['nonce'] ?? '') );
-                $FUNCS->validate_nonce( 'kcart_action', $nonce );
+
+                // CSRF: cart links and forms live on pages that may be served from the page cache to every
+                // visitor, so they cannot carry a per-session token. Verify the request's origin instead.
+                if( !$this->_is_same_site_request() ){
+                    return;
+                }
                 if( $action==PP_ACTION_UPDATE_ITEMS && isset($_POST['checkout']) ){
                     // Account for 'checkout' button implemented as a submit button instead of a link
                     $action = PP_ACTION_CHECKOUT;
@@ -252,6 +256,28 @@
                         $this->custom_action(); /* some custom action probably implemented by subclass */
                 }
             }
+        }
+
+        // Returns false only when the browser states that the request was triggered by another site.
+        function _is_same_site_request(){
+            $fetch_site = strtolower( trim((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')) );
+            if( $fetch_site !== '' ){
+                // 'none' = typed address / bookmark, i.e. initiated by the visitor
+                return in_array( $fetch_site, array('same-origin', 'same-site', 'none'), true );
+            }
+
+            // Browsers without Fetch Metadata: compare the host of Origin (or Referer) with the site's own
+            $own_host = strtolower( (string)parse_url(K_SITE_URL, PHP_URL_HOST) );
+            foreach( array('HTTP_ORIGIN', 'HTTP_REFERER') as $hdr ){
+                $val = trim( (string)($_SERVER[$hdr] ?? '') );
+                if( $val === '' ) continue;
+                if( strtolower($val) === 'null' ) return false; // opaque origin (sandboxed frame, data: URL ..)
+                $host = strtolower( (string)parse_url($val, PHP_URL_HOST) );
+                return ( $host !== '' && $own_host !== '' && $host === $own_host );
+            }
+
+            // No information at all (non-browser client, stripped headers): nothing to base a refusal on
+            return true;
         }
 
         function add_item(){
@@ -669,6 +695,7 @@
                         $x=0;
                         foreach( $arr_attrs as $attr ){ // Red=0.5
                             $attr = array_map( "trim", explode('=', $attr) );
+                            if( !isset($attr[1]) ) $attr[1] = '';
                             if( $attr[0] && (is_numeric($attr[1]) || !$attr[1]) ){
                                 $option['values'][$x]['attr'] = $attr[0];
                                 $option['values'][$x]['price'] = ($attr[1]) ? round($attr[1], 2) : 0;
@@ -843,7 +870,6 @@
             $html .= ">\r\n"; // end of opening form tag
 
             // add the hidden inputs
-            $html .= '<input type="hidden" name="nonce" value="' . htmlspecialchars( $FUNCS->create_nonce('kcart_action'), ENT_QUOTES, K_CHARSET ) . '" style="display:none;">' . "\r\n";
             if( $node->name=='pp_product_form' ){
                 $page_id = $CTX->get( 'k_page_id' );
                 $html .= '<input type="hidden" name="pp_id" value="' . $page_id . '" style="display:none;">' . "\r\n";
@@ -877,6 +903,7 @@
             // Return if only count asked for
             if( $count_only ) return count( $arr_opts );
 
+            $html = '';
             if( count($arr_opts) ){
                 for($y=0; $y<count($arr_opts); $y++){ // create a dropdown for each set of options
                     $opt = $arr_opts[$y];
@@ -1041,6 +1068,8 @@
             $startcount = is_numeric( $startcount ) ? intval( $startcount ) : 0;
             $count_only = ( $count_only==1 ) ? 1 : 0;
 
+            $html = '';
+
             // get the selected options array object supplied by 'cms:pp_cart_items' tag
             $arr_options = &$CTX->get_object( 'selected_options', 'pp_cart_items' );
             if( is_array($arr_options) ){
@@ -1142,7 +1171,7 @@
                     $html = $CART->get_link( 1, 'kcart_action=2' );
                     break;
                 case 'pp_remove_item_link':
-                    $html = $CART->get_link( 1, 'kcart_action=3&line_id=' . $CTX->get('line_id') );
+                    $html = $CART->get_link( 1, 'kcart_action=3&amp;line_id=' . $CTX->get('line_id') );
                     break;
                 case 'pp_empty_cart_link':
                     $html = $CART->get_link( 1, 'kcart_action=4' );
@@ -1160,16 +1189,10 @@
         }
 
         function get_link( $tpl, $querystring ){
-            global $FUNCS;
             $link = $this->_get_template_link( $tpl );
             if( $link ){
                 $querystring = trim( $querystring );
                 if( $querystring ){
-                    if( str_contains($querystring, 'kcart_action=') && !str_contains($querystring, 'nonce=') ){
-                        $nonce = rawurlencode( $FUNCS->create_nonce('kcart_action') );
-                        $amp = str_contains($querystring, '&amp;') ? '&amp;' : '&';
-                        $querystring .= $amp . 'nonce=' . $nonce;
-                    }
                     $sep = ( strpos($link, '?')===false ) ? '?' : '&';
                     $link = $link . $sep . $querystring;
                 }

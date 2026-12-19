@@ -64,20 +64,36 @@ final readonly class LegacyPageSyncBridge
             }
         }
 
+        $tplLevel = self::intProp($props, 'tpl_access_level');
+        $clonable = (bool) ($props['tpl_is_clonable'] ?? false);
+        $isMaster = (bool) ($props['is_master'] ?? false);
+
+        // the folder the page resides in (not $folder_name, which is the folder of a folder *view*)
+        $folderName = null;
+        $folderLevel = 0;
+        $folderId = self::intProp($props, 'page_folder_id', -1);
+        if ($folderId > 0 && is_object($props['folder'] ?? null)) {
+            $folderVars = get_object_vars($props['folder']);
+            $folderName = is_string($folderVars['name'] ?? null) && $folderVars['name'] !== '' ? $folderVars['name'] : null;
+            $folderLevel = self::intProp($folderVars, 'access_level');
+        }
+
         $schema = new TemplateSchema(
             name: $tplName,
             title: is_string($props['tpl_title'] ?? null) ? $props['tpl_title'] : $tplName,
             description: is_string($props['tpl_desc'] ?? null) ? $props['tpl_desc'] : '',
-            clonable: (bool) ($props['tpl_is_clonable'] ?? false),
+            clonable: $clonable,
             commentable: (bool) ($props['tpl_is_commentable'] ?? false),
             dynamicFolders: (bool) ($props['tpl_dynamic_folders'] ?? false),
             nestedPages: (bool) ($props['tpl_nested_pages'] ?? false),
             gallery: (bool) ($props['tpl_gallery'] ?? false),
             hasGlobals: (bool) ($props['tpl_has_globals'] ?? false),
             hidden: (bool) ($props['tpl_is_hidden'] ?? false),
-            accessLevel: AccessLevel::fromRaw(is_numeric($props['tpl_access_level'] ?? null) ? (int) $props['tpl_access_level'] : 0),
-            order: is_numeric($props['tpl_order'] ?? null) ? (int) $props['tpl_order'] : 0,
+            accessLevel: $tplLevel,
+            order: self::intProp($props, 'tpl_order'),
             fields: $fieldDefs,
+            executable: (bool) ($props['tpl_is_executable'] ?? true),
+            type: is_string($props['tpl_type'] ?? null) ? $props['tpl_type'] : '',
         );
 
         $publishDate = is_string($props['publish_date'] ?? null) && $props['publish_date'] !== '' ? $props['publish_date'] : null;
@@ -87,13 +103,20 @@ final readonly class LegacyPageSyncBridge
             templateName: $tplName,
             slug: $slug,
             title: is_string($props['page_title'] ?? null) ? $props['page_title'] : $slug,
-            status: PageStatus::fromLegacyPage(is_numeric($props['status'] ?? null) ? (int) $props['status'] : 0, $publishDate),
-            accessLevel: AccessLevel::fromRaw(is_numeric($props['access_level'] ?? null) ? (int) $props['access_level'] : 0),
-            folderPath: is_string($props['folder_name'] ?? null) && $props['folder_name'] !== '' ? $props['folder_name'] : null,
+            status: PageStatus::fromLegacyPage(self::intProp($props, 'status'), $publishDate),
+            // effective level: what the template and the folder demand is inherited by the page
+            accessLevel: AccessLevel::effectiveRequirement(
+                self::intProp($props, 'access_level'),
+                $tplLevel,
+                $folderLevel,
+                $clonable,
+                $isMaster,
+            ),
+            folderPath: $folderName,
             publishDate: $publishDate,
             modificationDate: is_string($props['modification_date'] ?? null) && $props['modification_date'] !== '' ? $props['modification_date'] : null,
-            isMaster: (bool) ($props['is_master'] ?? false),
-            commentsCount: is_numeric($props['comments_count'] ?? null) ? (int) $props['comments_count'] : 0,
+            isMaster: $isMaster,
+            commentsCount: self::intProp($props, 'comments_count'),
             commentsOpen: (bool) ($props['comments_open'] ?? true),
             parentId: $parentId,
             fields: $fieldValues,
@@ -117,6 +140,15 @@ final readonly class LegacyPageSyncBridge
         $rawSlug = is_string($props['page_name'] ?? null) ? trim($props['page_name']) : '';
         $slug = $rawSlug !== '' ? $rawSlug : 'page-' . $pageId;
 
-        $this->syncService->deletePage($tplName, $slug);
+        // the id keeps the delete from touching a directory that meanwhile belongs to another page
+        $this->syncService->deletePage($tplName, $slug, $pageId);
+    }
+
+    /**
+     * @param array<array-key, mixed> $props
+     */
+    private static function intProp(array $props, string $key, int $default = 0): int
+    {
+        return is_numeric($props[$key] ?? null) ? (int) $props[$key] : $default;
     }
 }

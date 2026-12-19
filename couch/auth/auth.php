@@ -217,7 +217,16 @@
             }
 
             // check password
-            $check = $this->hasher->CheckPassword( $pwd, $user->password );
+            // Every path that stores a password (admin form, front-end registration, installer) hashes the
+            // value after it went through the field sanitiser, exactly as upstream always did. Verify against
+            // that canonical form first; the raw form is only a fallback for hashes created from unsanitised input.
+            $canonical_pwd = $this->normalize_password( $pwd );
+            $check = $this->hasher->CheckPassword( $canonical_pwd, $user->password );
+            $verified_raw = false;
+            if( !$check && $canonical_pwd !== $pwd ){
+                $check = $this->hasher->CheckPassword( $pwd, $user->password );
+                $verified_raw = (bool)$check;
+            }
             if( !$check ){
 
                 // Update user record with last_failed_login time and number of failed attempts
@@ -227,9 +236,9 @@
                 return $FUNCS->raise_error( $FUNCS->t('invalid_credentials') );
             }
 
-            // Transparently upgrade legacy phpass hashes to Argon2id on login
-            if( $this->hasher->NeedsRehash($user->password) ){
-                $newHash = $this->hasher->HashPassword($pwd);
+            // Transparently upgrade legacy phpass hashes to Argon2id on login (and converge on the canonical form)
+            if( $verified_raw || $this->hasher->NeedsRehash($user->password) ){
+                $newHash = $this->hasher->HashPassword($canonical_pwd);
                 $DB->update( K_TBL_USERS, array('password' => $newHash), "id='".(int)$user->id."'" );
                 $user->password = $newHash;
             }
@@ -246,6 +255,13 @@
             // set a revocable access cookie for future visits of this user
             $this->set_cookie( $username, $remember, (int)$user->id );
 
+        }
+
+        // The form in which passwords are hashed and verified: what the field sanitiser makes of the input.
+        function normalize_password( $pwd ){
+            global $FUNCS;
+
+            return trim( (string)$FUNCS->cleanXSS( trim((string)$pwd) ) );
         }
 
         function logout( $nonce='' ){
@@ -357,6 +373,11 @@
             $dest = $FUNCS->sanitize_url( $dest, $default_dest, 1  );
 
             $DB->commit( 1 );
+
+            // The unparsed template is still sitting in the output buffer at this point. Without this it
+            // would be sent as the body of the redirect and disclose the template's source to the visitor.
+            while( ob_get_level() > 0 ){ ob_end_clean(); }
+
             header( "Location: ".$dest );
             die();
         }

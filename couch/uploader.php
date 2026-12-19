@@ -118,6 +118,21 @@
         die('Failed to open temp directory.');
 
 
+    // No temp file is to outlive a request that fails. Every error path below ends in die() (also within the
+    // included uploader) and PHP does not run 'finally' blocks upon die/exit - a shutdown function, however,
+    // always runs. On success the assembled file has been moved to its destination by then.
+    $k_tmp_state = new stdClass();
+    $k_tmp_state->keep_part = false; // set once a chunk has been stored with more chunks to follow
+    $k_tmp_state->assembled = false; // set once all the chunks have been put together as $filePath
+    register_shutdown_function( static function() use ( $filePath, $k_tmp_state ): void {
+        if( !$k_tmp_state->keep_part && is_file("{$filePath}.part") ){
+            @unlink( "{$filePath}.part" );
+        }
+        if( $k_tmp_state->assembled && is_file($filePath) ){
+            @unlink( $filePath );
+        }
+    });
+
     // Look for the content type header
     if (isset($_SERVER["HTTP_CONTENT_TYPE"]))
         $contentType = $_SERVER["HTTP_CONTENT_TYPE"];
@@ -178,6 +193,8 @@
         // Strip the temp .part suffix off
         @rename("{$filePath}.part", $filePath);
 
+        $k_tmp_state->assembled = true;
+
         // Time to move the temp file to the right folder
         $_FILES['NewFile']['name'] = $fileName;
         $_FILES['NewFile']['size'] = @filesize( $filePath );
@@ -199,29 +216,24 @@
         global $_K_IMAGE; // will contain either full url of the uploaded image or error
         $_GET['Command'] = 'FileUpload';
         $_GET['CurrentFolder'] = $fn;
-        try {
-            DoResponse();
+        DoResponse();
 
-            // success?
-            if( $FUNCS->is_error($_K_IMAGE) ){
-                die( $_K_IMAGE->err_msg );
-            }
-
-            // Move on to create a cloned page using the uploaded image
-            $path_parts = $FUNCS->pathinfo( $fileName );
-            $res = create_cloned_page( $tpl, $fid, $cid, $rid, $path_parts['filename'], $_K_IMAGE );
-            if( $FUNCS->is_error($res) ){
-                die( $res->err_msg );
-            }
-        } finally {
-            if (is_file($filePath)) {
-                @unlink($filePath);
-            }
-            if (is_file("{$filePath}.part")) {
-                @unlink("{$filePath}.part");
-            }
+        // success?
+        if( $FUNCS->is_error($_K_IMAGE) ){
+            die( $_K_IMAGE->err_msg );
         }
 
+        // Move on to create a cloned page using the uploaded image
+        $path_parts = $FUNCS->pathinfo( $fileName );
+        $res = create_cloned_page( $tpl, $fid, $cid, $rid, $path_parts['filename'], $_K_IMAGE );
+        if( $FUNCS->is_error($res) ){
+            die( $res->err_msg );
+        }
+
+    }
+    else{
+        // more chunks to follow - the partial file has to stay
+        $k_tmp_state->keep_part = true;
     }
 
     function create_cloned_page( $tpl_id, $fid, $cid, $rid, $page_title, $img_url ){

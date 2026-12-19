@@ -134,6 +134,8 @@ function k_resize_image( $src, $dest=0, $new_width=0, $new_height=0, $zoom_crop=
         }
 
         // create a new true color image
+        $new_width = (int)round( $new_width );
+        $new_height = (int)round( $new_height );
         $canvas = imagecreatetruecolor( $new_width, $new_height );
         imagealphablending($canvas, false);
         // Create a new transparent color for image

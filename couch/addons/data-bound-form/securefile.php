@@ -549,6 +549,7 @@
             );
             $var = trim( $var );
             $with_hits = ( $with_hits==1 ) ? 1 : 0;
+            $html = '';
 
             if( $var ){
                 // get the data array from CTX
@@ -610,13 +611,15 @@
                 $file_name .= '.' . $rs[0]['file_extension'];
 
                 if( $physical_path ){
-                    $link = $Config['UserFilesAbsolutePath'] . 'attachments/';
+                    $link = $Config['UserFilesAbsolutePath'] . 'attachments/' . $file_name;
                 }
                 else{
-                    $link = $Config['k_append_url'] . $Config['UserFilesPath'] . 'attachments/';
+                    // The attachments folder is not served by the web-server (direct access is denied), so the
+                    // link is routed through download.php - the same signed link 'cms:cloak_url' produces for
+                    // an attachment-id (no expiry, no access restriction; shown in place if it is an image).
+                    $data = $id . '|' . ( $is_thumb ? '1' : '0' ) . '|0|0|0|0|0|0';
+                    $link = K_ADMIN_URL . 'download.php?auth=' . urlencode( $data . '|' . $FUNCS->hash_hmac($data, $FUNCS->hash_hmac($data, $FUNCS->get_secret_key())) );
                 }
-
-                $link .= $file_name;
             }
 
             return $link;
@@ -624,4 +627,4 @@
     }
     $FUNCS->register_udf( 'securefile', 'SecureFile', 0/*repeatable*/ );
     $FUNCS->register_tag( 'show_securefile', array('SecureFile', 'show_handler'), 1, 0 ); // The helper tag that shows the variables via CTX
-    $FUNCS->register_tag( 'securefile_link', array('SecureFile', 'link_handler'), 0, 0 ); // outputs link to the physical file
+    $FUNCS->register_tag( 'securefile_link', array('SecureFile', 'link_handler'), 0, 0 ); // outputs link to the file (or its physical path)

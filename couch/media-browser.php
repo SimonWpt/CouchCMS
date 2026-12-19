@@ -10,15 +10,34 @@
 
     $AUTH->check_access( K_ACCESS_LEVEL_ADMIN );
     \CouchCMS\Security\SecurityHeaders::emitAdminNoCache();
-    if( !headers_sent() ){
-        header( 'X-Frame-Options: SAMEORIGIN', true );
-        header( "Content-Security-Policy: frame-ancestors 'self'", true );
-    }
+    // (this page is shown in an iframe by the admin-panel: the headers sent by header.php allow same-origin framing)
 
     $uploadsRoot = (string)$Config['UserFilesAbsolutePath'];
     $uploadsUrl  = (string)$Config['k_append_url'] . (string)$Config['UserFilesPath'];
 
+    // upload size is limited by php.ini (upload_max_filesize / post_max_size)
     $controller = new \CouchCMS\Admin\MediaManagerController( $uploadsRoot, $uploadsUrl );
+    $maxUploadBytes = $controller->maxFileSizeBytes();
+    $maxUploadLabel = $controller->maxFileSizeLabel(); // e.g. "8 MB"
+    $tooLargeMsg = 'The upload is larger than this server accepts' . ( $maxUploadLabel !== '' ? ' (limit: ' . $maxUploadLabel . ' per file)' : '' ) . '.';
+
+    $isAjaxRequest = ( strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest' ) || ( isset($_POST['ajax']) && $_POST['ajax'] === '1' );
+    $sendJson = static function( array $payload, int $status = 200 ): never {
+        while( ob_get_level() > 0 ){ ob_end_clean(); }
+        http_response_code( $status );
+        header( 'Content-Type: application/json; charset=' . K_CHARSET );
+        echo json_encode( $payload, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE );
+        exit;
+    };
+
+    // A request body larger than post_max_size is thrown away by PHP altogether: no fields, no files, no nonce.
+    // Nothing can be (or is) done with such a request other than to report what happened.
+    $postDiscarded = \CouchCMS\Admin\MediaManagerController::isPostBodyDiscarded(
+        (string)($_SERVER['REQUEST_METHOD'] ?? 'GET'), (int)($_SERVER['CONTENT_LENGTH'] ?? 0), $_POST, $_FILES
+    );
+    if( $postDiscarded && $isAjaxRequest ){
+        $sendJson( array('ok' => false, 'error' => $tooLargeMsg), 413 );
+    }
 
     $rawType = isset($_REQUEST['type']) ? (string)$_REQUEST['type'] : (isset($_REQUEST['Type']) ? (string)$_REQUEST['Type'] : 'file');
     $type = $controller->normalizeType( $rawType );
@@ -35,8 +54,15 @@
     $mode    = ( isset($_REQUEST['mode']) && $_REQUEST['mode'] === 'quill' ) ? 'quill' : 'field';
     $nonce   = (string)($_REQUEST['nonce'] ?? '');
 
-    if( $_SERVER['REQUEST_METHOD'] === 'POST' ){
-        $FUNCS->validate_nonce( 'media_manager', (string)($_POST['nonce'] ?? '') );
+    if( $_SERVER['REQUEST_METHOD'] === 'POST' && !$postDiscarded ){
+        if( !isset($_POST['nonce']) || !is_string($_POST['nonce']) || $_POST['nonce'] === '' ){
+            // the token has to come with the posted data itself (the one in the URL does not count)
+            if( $isAjaxRequest ){ $sendJson( array('ok' => false, 'error' => 'Security token missing. Please reload and try again.'), 403 ); }
+            if( ob_get_level() > 0 ){ ob_end_clean(); }
+            http_response_code( 403 );
+            die( 'Security token missing. Please reload and try again.' );
+        }
+        $FUNCS->validate_nonce( 'media_manager', $_POST['nonce'] );
     }
     elseif( $nonce !== '' ){
         $FUNCS->validate_nonce( 'media_manager', $nonce );
@@ -48,17 +74,20 @@
     $flashError   = '';
     $flashSuccess = '';
 
-    if( $_SERVER['REQUEST_METHOD'] === 'POST' ){
+    if( $postDiscarded ){
+        $flashError = $tooLargeMsg;
+    }
+    elseif( $_SERVER['REQUEST_METHOD'] === 'POST' ){
         $action = (string)($_POST['action'] ?? '');
-        $isAjax = isset($_POST['ajax']) && $_POST['ajax'] === '1';
+        $isAjax = $isAjaxRequest;
         try{
-            if( $action === 'upload' && isset($_FILES['media_file']) && is_array($_FILES['media_file']) ){
+            if( $action === 'upload' ){
+                if( !isset($_FILES['media_file']) || !is_array($_FILES['media_file']) || is_array($_FILES['media_file']['name'] ?? null) ){
+                    throw new \InvalidArgumentException( 'No file was uploaded.' );
+                }
                 $stored = $controller->storeUploadedFile( $type, $dirParam, $_FILES['media_file'], true );
                 if( $isAjax ){
-                    if( ob_get_level() ){ ob_clean(); }
-                    header( 'Content-Type: application/json; charset=' . K_CHARSET );
-                    echo json_encode( array('ok' => true, 'file' => $stored), JSON_THROW_ON_ERROR );
-                    exit;
+                    $sendJson( array('ok' => true, 'file' => $stored) );
                 }
                 $flashSuccess = 'Uploaded: ' . $stored['name'];
             }
@@ -86,21 +115,17 @@
                 $targetFolder = (string)($_POST['target_folder'] ?? '');
                 $moved = $controller->moveFile( $type, $relPath, $targetFolder );
                 if( $isAjax ){
-                    if( ob_get_level() ){ ob_clean(); }
-                    header( 'Content-Type: application/json; charset=' . K_CHARSET );
-                    echo json_encode( array('ok' => true, 'file' => $moved), JSON_THROW_ON_ERROR );
-                    exit;
+                    $sendJson( array('ok' => true, 'file' => $moved) );
                 }
                 $flashSuccess = 'Moved: ' . $moved['name'];
+            }
+            elseif( $isAjax ){
+                throw new \InvalidArgumentException( 'Unknown action.' );
             }
         }
         catch( \Throwable $e ){
             if( $isAjax ){
-                if( ob_get_level() ){ ob_clean(); }
-                http_response_code( 400 );
-                header( 'Content-Type: application/json; charset=' . K_CHARSET );
-                echo json_encode( array('ok' => false, 'error' => $e->getMessage()), JSON_THROW_ON_ERROR );
-                exit;
+                $sendJson( array('ok' => false, 'error' => $e->getMessage()), 400 );
             }
             $flashError = $e->getMessage();
         }
@@ -172,6 +197,8 @@
     .mm-card.is-dragging { opacity: 0.45; cursor: grabbing; }
     .mm-card.is-drop-target { border-color: #2b6cb0; background: #ebf4ff; box-shadow: 0 0 0 2px #93c5fd; }
     .mm-card:hover { border-color: #2b6cb0; }
+    .mm-file-locked { opacity: 0.7; background: #f8fafc; }
+    .mm-file-locked .mm-thumb { cursor: default; }
     .mm-thumb { height: 96px; display: flex; align-items: center; justify-content: center; background: #f8fafc; border-radius: 4px; overflow: hidden; cursor: pointer; margin-bottom: 6px; }
     .mm-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
     .mm-name { font-size: 12px; font-weight: 600; word-break: break-all; margin-bottom: 4px; }
@@ -240,7 +267,7 @@
                         <span>&#128193;</span>
                         <span><?php echo $h((string)$folderLabel); ?></span>
                     </a>
-                    <form class="mm-tree-del" method="post" action="<?php echo $h($buildUrl($currentFolder)); ?>" onsubmit="return confirm('Delete empty folder <?php echo $h($treeFolder); ?>?');">
+                    <form class="mm-tree-del mm-confirm" method="post" action="<?php echo $h($buildUrl($currentFolder)); ?>" data-confirm="<?php echo $h('Delete empty folder ' . $treeFolder . '?'); ?>">
                         <input type="hidden" name="nonce" value="<?php echo $h($csrfNonce); ?>">
                         <input type="hidden" name="action" value="rmdir">
                         <input type="hidden" name="folder_path" value="<?php echo $h($treeFolder); ?>">
@@ -254,6 +281,8 @@
     <main class="mm-main" id="mmDropArea">
         <div class="mm-dropzone" id="mmDropzone" title="Click or drag &amp; drop files here">
             Drag &amp; drop files here to upload to <strong>/<?php echo $h($currentFolder); ?></strong>, or click here to choose files
+            <?php if( $maxUploadLabel !== '' ): ?>(max. <?php echo $h($maxUploadLabel); ?> per file)<?php endif; ?>
+
         </div>
         <div class="mm-drop-status" id="mmDropStatus"></div>
 <?php if( empty($listing['folders']) && empty($listing['files']) ): ?>
@@ -291,20 +320,29 @@
         <?php endforeach; ?>
 
         <?php foreach( $listing['files'] as $file ): ?>
+            <?php if( $file['selectable'] ): ?>
             <div class="mm-card mm-file-card" draggable="true" data-file-path="<?php echo $h($file['relativePath']); ?>">
-                <div class="mm-thumb" onclick="selectMedia(<?php echo $h(json_encode($file['url'], JSON_THROW_ON_ERROR)); ?>)" title="Click to select, drag onto a folder to move">
+                <div class="mm-thumb mm-select" data-url="<?php echo $h($file['url']); ?>" title="Click to select, drag onto a folder to move">
                     <?php if( $file['isImage'] ): ?>
                         <img src="<?php echo $h($file['url']); ?>" alt="<?php echo $h($file['name']); ?>" loading="lazy" draggable="false">
                     <?php else: ?>
                         <span style="font-size:26px;">&#128196;</span>
                     <?php endif; ?>
                 </div>
+            <?php else: ?>
+            <div class="mm-card mm-file-locked" title="This type of file is not permitted here: it can only be deleted">
+                <div class="mm-thumb">
+                    <span style="font-size:26px;">&#128683;</span>
+                </div>
+            <?php endif; ?>
                 <div class="mm-name"><?php echo $h($file['name']); ?></div>
                 <div class="mm-meta">
                     <span><?php echo $h((string)max(1, (int)round($file['size'] / 1024))); ?> KB</span>
                     <div style="display:flex;gap:4px;">
-                        <button type="button" class="mm-btn mm-btn-primary" onclick="selectMedia(<?php echo $h(json_encode($file['url'], JSON_THROW_ON_ERROR)); ?>)">Select</button>
-                        <form method="post" action="<?php echo $h($buildUrl($currentFolder)); ?>" onsubmit="return confirm('Delete <?php echo $h($file['name']); ?>?');">
+                        <?php if( $file['selectable'] ): ?>
+                        <button type="button" class="mm-btn mm-btn-primary mm-select" data-url="<?php echo $h($file['url']); ?>">Select</button>
+                        <?php endif; ?>
+                        <form class="mm-confirm" method="post" action="<?php echo $h($buildUrl($currentFolder)); ?>" data-confirm="<?php echo $h('Delete ' . $file['name'] . '?'); ?>">
                             <input type="hidden" name="nonce" value="<?php echo $h($csrfNonce); ?>">
                             <input type="hidden" name="action" value="delete">
                             <input type="hidden" name="file_path" value="<?php echo $h($file['relativePath']); ?>">
@@ -320,9 +358,10 @@
 </div>
 
 <script>
+<?php $jsFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_THROW_ON_ERROR; ?>
 function selectMedia(url) {
-    var fieldId = <?php echo json_encode($fieldId, JSON_THROW_ON_ERROR); ?>;
-    var mode = <?php echo json_encode($mode, JSON_THROW_ON_ERROR); ?>;
+    var fieldId = <?php echo json_encode($fieldId, $jsFlags); ?>;
+    var mode = <?php echo json_encode($mode, $jsFlags); ?>;
     try {
         if (window.parent && window.parent !== window) {
             if (mode !== 'quill' && fieldId && typeof window.parent.k_browse_result === 'function') {
@@ -336,12 +375,29 @@ function selectMedia(url) {
     }
 }
 
+// File and folder names never become part of any script: they are carried in data-attributes.
+document.querySelectorAll('.mm-select').forEach(function(el) {
+    el.addEventListener('click', function() {
+        var url = el.getAttribute('data-url');
+        if (url) selectMedia(url);
+    });
+});
+document.querySelectorAll('form.mm-confirm').forEach(function(form) {
+    form.addEventListener('submit', function(e) {
+        if (!window.confirm(form.getAttribute('data-confirm') || 'Are you sure?')) {
+            e.preventDefault();
+        }
+    });
+});
+
 (function() {
     var dropArea = document.getElementById('mmDropArea');
     var dropzone = document.getElementById('mmDropzone');
     var dropStatus = document.getElementById('mmDropStatus');
-    var uploadUrl = <?php echo json_encode($buildUrl($currentFolder), JSON_THROW_ON_ERROR); ?>;
-    var csrfNonce = <?php echo json_encode($csrfNonce, JSON_THROW_ON_ERROR); ?>;
+    var uploadUrl = <?php echo json_encode($buildUrl($currentFolder), $jsFlags); ?>;
+    var csrfNonce = <?php echo json_encode($csrfNonce, $jsFlags); ?>;
+    var maxUploadBytes = <?php echo json_encode($maxUploadLabel !== '' ? $maxUploadBytes : 0, $jsFlags); ?>; // 0: no limit
+    var maxUploadLabel = <?php echo json_encode($maxUploadLabel, $jsFlags); ?>;
     var dragDepth = 0;
 
     if (!dropArea || !dropzone) return;
@@ -352,6 +408,39 @@ function selectMedia(url) {
         dropStatus.textContent = msg;
     }
 
+    // POSTs the form data and always resolves to { ok: Boolean, error: String, data: Object }.
+    // An answer that is not the expected JSON (e.g. an error page of the web-server
+    // for a request it refused) is reported as what it is and not as a 'network error'.
+    async function postAction(fd) {
+        var resp;
+        try {
+            resp = await fetch(uploadUrl, {
+                method: 'POST',
+                body: fd,
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+            });
+        } catch (err) {
+            return { ok: false, error: 'Network error (the server could not be reached or closed the connection)' };
+        }
+
+        var data = null;
+        try {
+            data = JSON.parse(await resp.text());
+        } catch (err) {}
+
+        if (data && data.ok && resp.ok) {
+            return { ok: true, data: data };
+        }
+        if (data && data.error) {
+            return { ok: false, error: String(data.error) };
+        }
+        if (resp.status === 413) {
+            return { ok: false, error: 'Too large for this server' + (maxUploadLabel ? ' (limit: ' + maxUploadLabel + ' per file)' : '') };
+        }
+        return { ok: false, error: 'Unexpected answer from the server (HTTP ' + resp.status + ')' };
+    }
+
     async function uploadFilesList(fileList) {
         var files = Array.prototype.slice.call(fileList || []);
         if (!files.length) return;
@@ -359,6 +448,11 @@ function selectMedia(url) {
         var uploaded = 0;
         var errors = [];
         for (var i = 0; i < files.length; i++) {
+            if (maxUploadBytes > 0 && files[i].size > maxUploadBytes) {
+                errors.push(files[i].name + ': larger than the ' + maxUploadLabel + ' this server accepts');
+                continue;
+            }
+
             showStatus('Uploading ' + (i + 1) + ' of ' + files.length + ': ' + files[i].name + '...', false);
             var fd = new FormData();
             fd.append('nonce', csrfNonce);
@@ -366,23 +460,18 @@ function selectMedia(url) {
             fd.append('ajax', '1');
             fd.append('media_file', files[i]);
 
-            try {
-                var resp = await fetch(uploadUrl, { method: 'POST', body: fd, credentials: 'same-origin' });
-                var data = await resp.json();
-                if (!resp.ok || !data || !data.ok) {
-                    errors.push(files[i].name + ': ' + (data && data.error ? data.error : 'Upload failed'));
-                } else {
-                    uploaded++;
-                }
-            } catch (err) {
-                errors.push(files[i].name + ': Network error');
+            var res = await postAction(fd);
+            if (res.ok) {
+                uploaded++;
+            } else {
+                errors.push(files[i].name + ': ' + res.error);
             }
         }
 
         if (errors.length) {
             showStatus((uploaded ? 'Uploaded ' + uploaded + ' file(s). ' : '') + 'Errors: ' + errors.join(' | '), true);
             if (uploaded > 0) {
-                setTimeout(function() { window.location.href = uploadUrl; }, 1600);
+                setTimeout(function() { window.location.href = uploadUrl; }, 4000);
             }
         } else {
             showStatus('Uploaded ' + uploaded + ' file(s). Refreshing...', false);
@@ -474,17 +563,12 @@ function selectMedia(url) {
         fd.append('file_path', filePath);
         fd.append('target_folder', targetFolder);
 
-        try {
-            var resp = await fetch(uploadUrl, { method: 'POST', body: fd, credentials: 'same-origin' });
-            var data = await resp.json();
-            if (!resp.ok || !data || !data.ok) {
-                showStatus('Move failed: ' + (data && data.error ? data.error : 'Unknown error'), true);
-                return;
-            }
-            window.location.href = uploadUrl;
-        } catch (err) {
-            showStatus('Move failed: Network error', true);
+        var res = await postAction(fd);
+        if (!res.ok) {
+            showStatus('Move failed: ' + res.error, true);
+            return;
         }
+        window.location.href = uploadUrl;
     }
 
     document.querySelectorAll('.mm-folder-drop').forEach(function(targetEl) {

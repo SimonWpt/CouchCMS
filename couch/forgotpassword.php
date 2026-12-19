@@ -175,7 +175,8 @@
         }
 
         $id = (int)$verified['id'];
-        $hash = $AUTH->hasher->HashPassword( $new_pwd );
+        // same canonical form the login verifies against (see KAuth::normalize_password)
+        $hash = $AUTH->hasher->HashPassword( $AUTH->normalize_password($new_pwd) );
 
         $rs = $DB->update( K_TBL_USERS, array('password'=>$hash, 'password_reset_key'=>''), "id='" . $id . "'" );
         if( $rs==-1 ) die( "ERROR: Unable to update K_TBL_USERS" );

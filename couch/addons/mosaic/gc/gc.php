@@ -108,7 +108,7 @@
             $FUNCS->dispatch_event( 'register_gc_jobs' );
 
             if( count($this->jobs) ){
-                $link = $FUNCS->generate_route( 'gc', 'process', array('nonce'=>$FUNCS->create_nonce('process_gc_'.$this->uid)) );
+                $link = $FUNCS->generate_route( 'gc', 'process', array('nonce'=>$this->_create_gc_nonce()) );
 
                 // .. fork process asynchronously
                 $this->fork( $link, $this->method );
@@ -122,11 +122,17 @@
             $rows = $DB->select( K_TBL_SETTINGS, array('*'), 'k_key like "gc_jobs_'.$this->uid.'_%" ORDER BY k_key ASC' );
             if( count($rows) ){
                 foreach( $rows as $row ){
-                    $jobs[$row['k_key']] = @unserialize( base64_decode($row['k_value']) );
+                    $jobs[$row['k_key']] = @unserialize( (string)base64_decode((string)$row['k_value']), array('allowed_classes'=>false) );
                 }
             }
 
             return $jobs;
+        }
+
+        function _create_gc_nonce( $last_period=0 ){
+            global $FUNCS;
+
+            return $FUNCS->create_nonce( 'process_gc_'.$this->uid, 'k_gc_runner', $last_period );
         }
 
         function add_job( $callback, $args=array() ){
@@ -420,7 +426,10 @@
             if( !$DB->get_lock('lock_gc_'.$this->uid) ) die;
 
             $nonce = $route->resolved_values['nonce'];
-            if( !$FUNCS->check_nonce('process_gc_'.$this->uid, $nonce) ) die;
+            // The request is made by the server to itself without the visitor's cookies, so the token
+            // is bound to the site's secret key and the time window only (not to a user or session).
+            $nonce = (string)$nonce;
+            if( !hash_equals($this->_create_gc_nonce(), $nonce) && !hash_equals($this->_create_gc_nonce(1), $nonce) ) die;
         }
 
         // renderable theme functions

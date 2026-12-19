@@ -379,10 +379,13 @@
 
                                 $txtNode = new KHTMLNode( K_NODE_TYPE_TEXT, '', '', $text, $this->cleanXSS, $this->for_comments );
                                 $this->add_child( $txtNode );
+                                unset( $txtNode );
                                 break 2;
                             }
                             $text = substr( $this->str, $start, $tag->char_num-$start );
-                            $this->add_child( new KHTMLNode( K_NODE_TYPE_TEXT, '', '', $text, $this->cleanXSS, $this->for_comments ) );
+                            $txtNode = new KHTMLNode( K_NODE_TYPE_TEXT, '', '', $text, $this->cleanXSS, $this->for_comments );
+                            $this->add_child( $txtNode );
+                            unset( $txtNode ); // add_child() takes a reference: never reuse the variable for the next node
 
                             if( $tag->is_end_tag ){
                                 $this->state = K_STATE_TAG_CLOSE;

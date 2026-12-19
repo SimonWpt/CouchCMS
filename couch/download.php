@@ -42,6 +42,8 @@
 
     if( !isset($_GET['auth'][0]) ) { ob_end_clean(); die; }
 
+    $is_attachment = $is_thumb = $redirect = $force_download = 0;
+
     $data = $_GET['auth'];
     $data = str_replace( ' ', '+', $data ); // for some reason, '+' is getting converted to space in $_GET. (happens when urldecode is used on '+')
     $parts = explode( '|', $data );
@@ -294,22 +296,25 @@
         $mime_type = get_mime_type( $ext );
 
         if( ob_get_level() > 0 ) ob_end_clean();
-        if( $force_download || $is_attachment ){
-            \CouchCMS\Security\SecurityHeaders::emitAttachmentHeaders( (string)$fname, (string)$mime_type, (int)$size );
+
+        // Size is unknown for a remote file or a missing one - no Content-Length then.
+        $size = ( is_numeric($size) && (int)$size > 0 ) ? (int)$size : null;
+
+        if( $force_download ){
+            // Download box: sent as attachment, never sniffed and sandboxed
+            \CouchCMS\Security\SecurityHeaders::emitAttachmentHeaders( (string)$fname, (string)$mime_type, $size );
         }
         else{
-            header("Pragma: public");
-            header("Expires: 0");
-            header("Cache-Control: must-revalidate, post-check=0, pre-check=0");
-            header("Cache-Control: private",false);
-            header("Content-Security-Policy: sandbox");
-            header("X-Content-Type-Options: nosniff");
-            header("Content-Disposition: attachment; filename=\"".str_replace(['"', "\r", "\n", "\0"], '', basename((string)$fname))."\"");
-            header("Content-Type: ".$mime_type);
-            if( $size ){
-                header("Content-Length: ".$size);
-            }
+            // Shown in place where the browser can do so (image, PDF ..). Never sniffed either, and types
+            // that could run script within this site (HTML, SVG ..) are sandboxed.
+            // (For 'securefile' attachments only images have a displayable type: the rest goes out as
+            // 'application/octet-stream' and therefore gets the download box.)
+            \CouchCMS\Security\SecurityHeaders::emitInlineFileHeaders( (string)$fname, (string)$mime_type, $size );
         }
+
+        // Caching: only attachments explicitly asked to be cached ('cache_for') and not protected in any way
+        $cache_for = ( $is_attachment && $FUNCS->is_non_zero_natural($cache_for) && !($expiry || $access_level || $prompt_login) ) ? (int)$cache_for : 0;
+        \CouchCMS\Security\SecurityHeaders::emitFileCacheHeaders( $cache_for );
 
         $fp = @fopen( $path, "rb" );
         if( $fp ){

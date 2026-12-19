@@ -557,9 +557,9 @@
         function _reset_password( $send_mail ){
             global $DB, $FUNCS, $AUTH, $CTX;
 
-            $data = $_GET['key'];
+            $data = ( isset($_GET['key']) && is_string($_GET['key']) ) ? $_GET['key'] : '';
             $data = str_replace( ' ', '+', $data );
-            list( $name, $key, $expiry, $hash ) = explode( '|', $data );
+            list( $name, $key, $expiry, $hash ) = array_pad( explode( '|', $data, 4 ), 4, '' );
 
             // check if link has not expired
             if( time() > $expiry ){

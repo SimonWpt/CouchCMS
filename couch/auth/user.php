@@ -268,14 +268,20 @@
                 }
             }
             else{
-                // Cap created user access_level strictly below acting admin (unless super-admin), and disallow anonymous escalation
-                if( ($AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN) && ($level > K_ACCESS_LEVEL_AUTHENTICATED) ){
-                    die( "Cheating?!" );
+                if( $AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN ){
+                    // provision for frontend user account creation (self-registration by a visitor):
+                    // never anything above an ordinary authenticated user
+                    if( $level > K_ACCESS_LEVEL_AUTHENTICATED ){
+                        die( "Cheating?!" );
+                    }
                 }
-                if( $level > $AUTH->user->access_level ){
-                    die( "Cheating?!" );
+                elseif( $AUTH->user->access_level < K_ACCESS_LEVEL_SUPER_ADMIN ){
+                    // an admin may only create accounts strictly below the own level
+                    if( $level >= $AUTH->user->access_level ){
+                        die( "Cheating?!" );
+                    }
                 }
-                if( ($AUTH->user->access_level < K_ACCESS_LEVEL_SUPER_ADMIN) && ($level >= $AUTH->user->access_level) ){
+                elseif( $level > $AUTH->user->access_level ){
                     die( "Cheating?!" );
                 }
             }
@@ -344,14 +350,17 @@
                     elseif( $name=='disabled' ){
                         if( !$prev_value ){
                             $arr_update['activation_key'] = $FUNCS->generate_key( 32 );
-                            if( method_exists($FUNCS, 'set_setting') ){
+                            // Remember when it was an admin who locked the account, so the user cannot simply
+                            // re-activate it with an old activation link. Accounts that are created disabled by
+                            // self-registration (pending e-mail activation) must stay activatable.
+                            if( $AUTH->user->access_level >= K_ACCESS_LEVEL_ADMIN ){
                                 $FUNCS->set_setting( 'admin_disabled_user_' . (int)$this->id, '1' );
                             }
                         }
                         else{
                             $arr_update['activation_key'] = '';
-                            if( method_exists($FUNCS, 'set_setting') ){
-                                $FUNCS->set_setting( 'admin_disabled_user_' . (int)$this->id, '' );
+                            if( $FUNCS->get_setting('admin_disabled_user_' . (int)$this->id) !== null ){
+                                $FUNCS->delete_setting( 'admin_disabled_user_' . (int)$this->id );
                             }
                         }
                     }
@@ -377,14 +386,29 @@
             $FUNCS->dispatch_event( 'user_saved', array(&$this, $action, &$errors) );
             if( $errors ){ $DB->rollback(); return $errors; }
 
-            $DB->commit();
-
-            if( $sendInviteEmail && empty($this->disabled) ){
+            // A user created without a password gets a single-use setup link by e-mail. Send it before the
+            // commit: if the mail cannot go out the account would be unusable (random password, no link),
+            // so nothing is created and the admin is told why.
+            if( $sendInviteEmail && !(int)$this->fields[4]->get_data() ){ // no invitation for an account that is created disabled
                 $mailRes = $AUTH->send_password_setup_email( $this, 172800, true );
-                if( $FUNCS->is_error($mailRes) || $mailRes === false ){
+                if( $FUNCS->is_error($mailRes) || !$mailRes ){
                     error_log( 'CouchCMS: Failed to send password setup invite email to user ' . $this->name );
+
+                    $DB->rollback();
+                    $this->id = -1;
+                    $f = &$this->fields[5];
+                    $f->err_msg = isset($FUNCS->_t['invite_email_failed'])
+                        ? $FUNCS->t('invite_email_failed')
+                        : 'The password-setup email could not be sent. Please enter a password for this user instead.';
+                    if( $FUNCS->is_error($mailRes) && !empty($mailRes->err_msg) ){
+                        $f->err_msg .= ' (' . strip_tags( (string)$mailRes->err_msg ) . ')';
+                    }
+                    unset( $f );
+                    return 1;
                 }
             }
+
+            $DB->commit();
 
             if( !empty($hash) || (!empty($arr_update['disabled'])) ){
                 $AUTH->revoke_user_sessions( (int)$this->id );
@@ -419,18 +443,13 @@
                 // HOOK: user_deleted
                 $FUNCS->dispatch_event( 'user_deleted', array(&$this) );
 
-                $DB->commit();
-
-            if( $sendInviteEmail && empty($this->disabled) ){
-                $mailRes = $AUTH->send_password_setup_email( $this, 172800, true );
-                if( $FUNCS->is_error($mailRes) || $mailRes === false ){
-                    error_log( 'CouchCMS: Failed to send password setup invite email to user ' . $this->name );
-                }
-            }
-
-            if( !empty($hash) || (!empty($arr_update['disabled'])) ){
+                // drop the per-user bookkeeping kept in the settings table (session tokens, admin lock)
                 $AUTH->revoke_user_sessions( (int)$this->id );
-            }
+                if( $FUNCS->get_setting('admin_disabled_user_' . (int)$this->id) !== null ){
+                    $FUNCS->delete_setting( 'admin_disabled_user_' . (int)$this->id );
+                }
+
+                $DB->commit();
             }
         }
 

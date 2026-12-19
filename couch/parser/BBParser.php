@@ -57,6 +57,7 @@
 
         function get_HTML( $level=0 ){
             global $FUNCS;
+            $html = '';
 
             switch( $this->type ){
                 case K_NODE_TYPE_ROOT:
@@ -87,6 +88,8 @@
         }
 
         function get_info( $level=0 ){
+            $html = '';
+            $lead = '';
             for( $x=0; $x<$level*3; $x++ ){
                 $lead .= '&nbsp;';
             }
@@ -164,6 +167,8 @@
     }// end class KBBNode
 
     class KBBParser extends KHTMLParser{
+        var $pattern = null;
+
         function __construct( $str ){
             global $FUNCS;
 
@@ -194,11 +199,15 @@
                             $tag = &$this->get_next_tag();
                             if( !$tag ){
                                 $text = substr( $this->str, $start, strlen($this->str)-$start );
-                                $this->add_child( new KBBNode( K_NODE_TYPE_TEXT, '', '', $this->remove_pees($text) ) );
+                                $txtNode = new KBBNode( K_NODE_TYPE_TEXT, '', '', $this->remove_pees($text) );
+                                $this->add_child( $txtNode );
+                                unset( $txtNode ); // add_child() takes a reference: never reuse the variable for the next node
                                 break 2;
                             }
                             $text = substr( $this->str, $start, $tag->char_num-$start );
-                            $this->add_child( new KBBNode( K_NODE_TYPE_TEXT, '', '', $this->remove_pees($text) ) );
+                            $txtNode = new KBBNode( K_NODE_TYPE_TEXT, '', '', $this->remove_pees($text) );
+                            $this->add_child( $txtNode );
+                            unset( $txtNode ); // add_child() takes a reference: never reuse the variable for the next node
 
                             if( $tag->is_end_tag ){
                                 $this->state = K_STATE_TAG_CLOSE;
@@ -274,16 +283,18 @@
         }
 
         function get_info(){
+            $html = '';
+            $lead = '';
             $DOM = &$this->get_DOM();
             return $DOM->get_info();
         }
 
         function &get_next_tag(){
-            if( is_null($this->pattern) ) return false;
+            if( is_null($this->pattern) ){ $false = false; return $false; }
 
             while( 1==1 ){
                 $res = preg_match( $this->pattern, $this->str, $matches, PREG_OFFSET_CAPTURE, $this->pos ); //We'll now require php 4.3.3
-                if( !$res ) return false;
+                if( !$res ){ $false = false; return $false; }
 
                 $match = $matches[0];
                 $is_self_closing = 0;

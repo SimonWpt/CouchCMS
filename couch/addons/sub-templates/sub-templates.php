@@ -197,7 +197,7 @@
                 }
             }
             $subtpl_id = $data['arr_subtemplates'][$name]['id'];
-            $encoded_data = $data['arr_subtemplates'][$name]['file_meta'];
+            $encoded_data = isset( $data['arr_subtemplates'][$name]['file_meta'] ) ? $data['arr_subtemplates'][$name]['file_meta'] : '';
             $id_common = $data['id_common'];
             $tpl_id = $PAGE->tpl_id;
             $id_selector = null;
@@ -796,7 +796,8 @@
             if( empty($obj->arr_config['arr_fields']) || !is_array($obj->arr_config['arr_fields']) ){ $obj->arr_config['arr_fields'] = array(); }
 
             $sub_template_name = $id_sub_template = $id_common = '';
-            $f = $PAGE->_fields[self::subtpl_selector];
+            $tmp_id = null;
+            $f = isset( $PAGE->_fields[self::subtpl_selector] ) ? $PAGE->_fields[self::subtpl_selector] : null;
             if( $f ){
                 if( $PAGE->id == -1 ){
                     if( $_POST ){
@@ -812,7 +813,7 @@
                     }
                 }
                 else{
-                    $tmp_id = $f->items_selected[0];
+                    $tmp_id = isset( $f->items_selected[0] ) ? $f->items_selected[0] : null;
                 }
 
                 if( $FUNCS->is_non_zero_natural($tmp_id) ){

@@ -347,7 +347,7 @@
 
             // get route object
             $routes = &$this->get_routes( $masterpage );
-            $route = $routes[$name];
+            $route = isset( $routes[$name] ) ? $routes[$name] : null;
             if( !$route ){ return '#'; }
 
             $values = array();
@@ -404,7 +404,7 @@
                 $routes = (array)$CTX->get_object( '_tpl_routes', '__ROOT__' );
 
                 // routes modified?
-                $orig_routes = (array)$this->routes[$PAGE->tpl_name];
+                $orig_routes = isset( $this->routes[$PAGE->tpl_name] ) ? (array)$this->routes[$PAGE->tpl_name] : array();
                 if( $routes != $orig_routes ){
                     if( count($routes) ){
                         $this->routes[$PAGE->tpl_name]= $routes;

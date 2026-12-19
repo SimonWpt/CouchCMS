@@ -539,7 +539,8 @@
             // rearrange posted rows
             //$data = is_array( $post_val ) ? $FUNCS->sanitize_deep( $post_val ) : array();
             $data = is_array( $post_val ) ? $post_val : array(); // Individual fields sanitize according to trust_mode.
-            $max_rows = ( isset($this->max_rows) && (int)$this->max_rows > 0 ) ? (int)$this->max_rows : 100;
+            // No limit on the number of rows unless 'max_rows' has explicitly been set to a positive number.
+            $max_rows = ( isset($this->max_rows) && (int)$this->max_rows > 0 ) ? (int)$this->max_rows : 0;
             if( count($data) ){
                 $sort_field = '_f_'.$this->name.'_sortorder';
                 if( isset($_POST[$sort_field]) && strlen(trim((string)$_POST[$sort_field])) ){
@@ -548,14 +549,14 @@
                     foreach( $arr_sort as $pos ){
                         if( is_numeric($pos) && isset($data[$pos]) ){
                             $tmp[$x++] = $data[$pos];
-                            if( $x >= $max_rows ) break;
+                            if( $max_rows && $x >= $max_rows ) break;
                         }
                     }
                     $data = $tmp;
                 }
                 else{
                     $set_explictly = 1; // as direct params of cms:db_persist
-                    if( count($data) > $max_rows ){
+                    if( $max_rows && count($data) > $max_rows ){
                         $data = array_slice( $data, 0, $max_rows );
                     }
                 }
