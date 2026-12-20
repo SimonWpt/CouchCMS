@@ -70,6 +70,7 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
 - Requests with an array where a single value is expected (`name[]=..`) are ignored instead of raising
   PHP warnings or an error page (form fields, `download.php`, routes, activation and reset links)
 - Fixed PHP warnings when saving repeatable regions, secure files, folders and extended users
+- `cms:incr` and `cms:decr` count from 0 when the variable is not set or holds text (was an error 500)
 - `cms:date` with `%` format specifiers uses the `intl` extension; the legacy locale names
   (`german`, `french`, `de_DE.UTF-8`, ...) are still understood
 
