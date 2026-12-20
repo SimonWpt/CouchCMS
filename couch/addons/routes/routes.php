@@ -169,11 +169,12 @@
             $debug = ( $debug==1 ) ? 1 : 0;
             $is_404 = ( $is_404==1 ) ? 1 : 0;
 
-            if( $path=='' ){ $path = (string)($_GET['q'] ?? ''); }
+            if( $path=='' ){ $path = ( isset($_GET['q']) && is_string($_GET['q']) ) ? $_GET['q'] : ''; }
             if( $masterpage=='' ){ $masterpage = $PAGE->tpl_name; }
 
             $routes = &$this->get_routes( $masterpage );
             if( !count($routes) ){
+                $html = '';
                 if( $debug ){
                     $html = '<pre><b><font color="red">No routes defined.</font></b></pre>';
                 }

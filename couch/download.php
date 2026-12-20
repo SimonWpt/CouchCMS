@@ -40,7 +40,7 @@
     if ( !defined('K_COUCH_DIR') ) define( 'K_COUCH_DIR', str_replace( '\\', '/', dirname(realpath(__FILE__) ).'/') );
     require_once( K_COUCH_DIR.'header.php' );
 
-    if( !isset($_GET['auth'][0]) ) { ob_end_clean(); die; }
+    if( !isset($_GET['auth']) || !is_string($_GET['auth']) || $_GET['auth']==='' ) { ob_end_clean(); die; }
 
     $is_attachment = $is_thumb = $redirect = $force_download = 0;
 
@@ -63,7 +63,7 @@
 
     // Next check if link has not expired
     if( $expiry ){
-        if( time() > $expiry ){
+        if( time() > (int)$expiry ){
             ob_end_clean();
             die( 'Link expired' );
         }

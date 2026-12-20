@@ -57,6 +57,19 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
 - Security: stored settings, list/form configurations and template caches are unserialized without letting
   them instantiate classes other than the template nodes they are made of
 - Fixed PHP warnings in the bulk upload of galleries and in `cms:field` with a `header`
+- Extended comments: a comment whose custom fields fail validation is rejected (it used to be stored
+  without them); a visitor can set only the custom fields the comment form shows, and their input is
+  treated as untrusted (no markup in text fields, sanitized markup in richtext)
+- Concurrent use: two logins of one account at the same moment no longer cancel each other's session;
+  `cms:pages` and `cms:search` leave out a page that is deleted while the list is built instead of
+  ending with "ERROR: Page not found"; the list view of a template stays available to visitors while
+  its default page is missing
+- `cms:pp_payment_gateway` shows the page instead of sending an empty cart to PayPal;
+  `cms:paypal_processor` sends the notification back to PayPal unchanged (values with a backslash
+  were answered with INVALID)
+- Requests with an array where a single value is expected (`name[]=..`) are ignored instead of raising
+  PHP warnings or an error page (form fields, `download.php`, routes, activation and reset links)
+- Fixed PHP warnings when saving repeatable regions, secure files, folders and extended users
 - `cms:date` with `%` format specifiers uses the `intl` extension; the legacy locale names
   (`german`, `french`, `de_DE.UTF-8`, ...) are still understood
 

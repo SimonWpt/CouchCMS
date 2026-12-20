@@ -329,8 +329,13 @@
         }
 
         function _store_session_token( $user_id, $token, $expiry ){
-            global $FUNCS;
+            global $FUNCS, $DB;
             $setting_key = 'auth_sessions_' . (int)$user_id;
+
+            // The list is read and written under the database's write lock. Without it two logins of the
+            // same account at the same moment each write a list without the other's token, and one of
+            // the two is logged out again with its next request.
+            $DB->begin();
             $raw = $FUNCS->get_setting( $setting_key );
             $sessions = is_string($raw) && $raw !== '' ? json_decode($raw, true) : array();
             if( !is_array($sessions) ) $sessions = array();
@@ -342,6 +347,7 @@
                 $sessions = array_slice($sessions, -10, null, true);
             }
             $FUNCS->set_setting( $setting_key, json_encode($sessions) );
+            $DB->commit();
         }
 
         function _is_session_token_valid( $user_id, $token ){
@@ -355,14 +361,17 @@
         }
 
         function _revoke_session_token( $user_id, $token ){
-            global $FUNCS;
+            global $FUNCS, $DB;
             $setting_key = 'auth_sessions_' . (int)$user_id;
+
+            $DB->begin(); // see _store_session_token()
             $raw = $FUNCS->get_setting( $setting_key );
-            if( !is_string($raw) || $raw === '' ) return;
-            $sessions = json_decode($raw, true);
-            if( !is_array($sessions) ) return;
-            unset($sessions[hash('sha256', $token)]);
-            $FUNCS->set_setting( $setting_key, json_encode($sessions) );
+            $sessions = ( is_string($raw) && $raw !== '' ) ? json_decode($raw, true) : null;
+            if( is_array($sessions) ){
+                unset($sessions[hash('sha256', $token)]);
+                $FUNCS->set_setting( $setting_key, json_encode($sessions) );
+            }
+            $DB->commit();
         }
 
         function redirect( $dest ){

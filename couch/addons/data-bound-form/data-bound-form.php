@@ -298,7 +298,7 @@
                 $CTX->set( 'k_persist_error_count', '0' );
                 if( $_mode=='create' ){
                     $CTX->set( 'k_last_insert_id', $pg->id );
-                    $CTX->set( 'k_last_insert_page_name', $pg->page_name );
+                    $CTX->set( 'k_last_insert_page_name', $pg->page_name ?? '' ); // folders, users and comments have none
                 }
 
                 // HOOK: db_xxx_savesuccess

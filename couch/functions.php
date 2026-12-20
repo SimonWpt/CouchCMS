@@ -2481,7 +2481,8 @@
 
         function cleanXSS( $val, $nl2br=0, $allowed_html_tags='' ){
 
-            if( is_array($val) ) $val = $val[0]; //?? do what? take only the first value
+            if( is_array($val) ) $val = reset( $val ); // take only the first value
+            if( !is_scalar($val) ) $val = '';          // nested arrays (name[a][b]=..) and null
 
             $parser = new KHTMLParser( $val, '', 1, $nl2br, $allowed_html_tags );
             $val = $parser->get_HTML();

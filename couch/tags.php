@@ -3042,6 +3042,12 @@
                         if( $mode!=5 || ($mode==5 && $fetch_pages) ){ //Pages & Search
                             $pg = new KWebpage( $rec['template_id'], $rec['id'], 0, 0, $skip_custom_fields );
                             if( $pg->error ){
+                                if( $pg->err_msg=='Page not found' ){
+                                    // deleted by someone else between the query above and this moment: left out of the list
+                                    array_splice( $rs, $x, 1 );
+                                    $count--; $x--;
+                                    continue;
+                                }
                                 ob_end_clean();
                                 die( 'ERROR: ' . $pg->err_msg );
                             }
@@ -6315,22 +6321,27 @@ MAP;
             $debug = ( $debug==1 ) ? 1 : 0;
             $logfile = trim( $logfile );
 
+            // PayPal posts plain name=value pairs: anything else is not a notification of theirs
+            $ipn = array();
+            foreach( $_POST as $key => $value ){
+                if( is_scalar($value) ) $ipn[(string)$key] = (string)$value;
+            }
+
             if( $debug ){
                 $msg = "Received paypal IPN: \r\n\r\n";
-                foreach( $_POST as $key => $value ){
+                foreach( $ipn as $key => $value ){
                     $msg .= "$key = $value\r\n";
                 }
                 $FUNCS->log( $msg, $logfile );
             }
 
-            // Send back the posted values to PayPal for verification
+            // Send back the posted values to PayPal for verification (unchanged, or PayPal answers INVALID)
             if( $debug ) $FUNCS->log( 'Connecting to paypal for verification..', $logfile );
             $req = 'cmd=_notify-validate';
-            foreach( $_POST as $key => $value ){
-                $value = urlencode( stripslashes($value) );
-                $req .= "&$key=$value";
+            foreach( $ipn as $key => $value ){
+                $req .= '&' . urlencode( $key ) . '=' . urlencode( $value );
             }
-            $header .= "POST /cgi-bin/webscr HTTP/1.1\r\n";
+            $header = "POST /cgi-bin/webscr HTTP/1.1\r\n";
             $header .= "Content-Type: application/x-www-form-urlencoded\r\n";
             if( K_PAYPAL_USE_SANDBOX ){
                 $host = 'www.sandbox.paypal.com';
@@ -6344,7 +6355,7 @@ MAP;
             $header .= "Content-Length: " . strlen($req) . "\r\n\r\n";
             if( $debug ) $FUNCS->log( $header, $logfile );
 
-            $fp = fsockopen( 'ssl://'.$host, 443, $errno, $errstr, 30 );
+            $fp = @fsockopen( 'ssl://'.$host, 443, $errno, $errstr, 30 ); // failure is handled (and logged with debug='1') below
             if( !$fp ){
                 if( $debug ) $FUNCS->log( "Error connecting to paypal: " . $errstr, $logfile );
             }
@@ -6357,9 +6368,10 @@ MAP;
                     if( $debug ) $res_headers .= $res;
                     if( strcmp(trim($res), "VERIFIED")==0 ){
                         if( $debug ) $FUNCS->log( 'VERIFIED', $logfile );
-                        if( $_POST['payment_status'] == 'Completed' ){
+                        if( ($ipn['payment_status'] ?? '') == 'Completed' ){
 
-                            $_POST = $FUNCS->sanitize_deep( $_POST );
+                            // from here on the notification is read through $_POST as before, with every expected field present
+                            $_POST = $FUNCS->sanitize_deep( $ipn ) + array_fill_keys( array('item_name', 'item_number', 'quantity', 'mc_gross', 'mc_currency', 'txn_id', 'receiver_email', 'payer_email', 'first_name', 'last_name', 'payer_business_name', 'custom'), '' );
 
                             // Set paypal variables in context
                             $CTX->set( 'pp_item_name', $_POST['item_name'] );
@@ -6395,7 +6407,7 @@ MAP;
                             }
                         }
                         else{
-                            if( $debug ) $FUNCS->log( 'Unsupported payment status: '.$_POST['payment_status'], $logfile );
+                            if( $debug ) $FUNCS->log( 'Unsupported payment status: '.($ipn['payment_status'] ?? ''), $logfile );
                         }
 
                     }
@@ -7200,6 +7212,7 @@ MAP;
                     $entry = &$entries[$x];
                     $pg = new KWebpage( $entry['template_id'], $entry['id'], 0, 0, $skip_custom_fields );
                     if( $pg->error ){
+                        if( $pg->err_msg=='Page not found' ) continue; // deleted in the meantime
                         ob_end_clean();
                         die( 'ERROR: ' . $pg->err_msg );
                     }

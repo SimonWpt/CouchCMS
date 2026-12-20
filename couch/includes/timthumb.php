@@ -230,7 +230,7 @@ function k_resize_image( $src, $dest=0, $new_width=0, $new_height=0, $zoom_crop=
         // release GdImage reference (imagedestroy is deprecated in PHP 8.5)
         unset($canvas);
 
-        return $thumb_name;
+        return $thumb_name ?? ''; // no name of its own when the caller gave the destination
 
     } else {
 

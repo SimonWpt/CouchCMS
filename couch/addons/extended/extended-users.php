@@ -68,8 +68,9 @@
                     $field_id = $rs[0]['id'];
                 }
                 else{
-                    return;
-                    //die( "ERROR: Extended Users module -  please visitx '".$FUNCS->cleanXSS($this->users_tpl)."' as super-admin to define all required fields" );
+                    // the users template has not been visited as super-admin yet: no fields, no page
+                    $none = null;
+                    return $none;
                 }
 
                 $rs = $DB->select( K_TBL_DATA_NUMERIC, array('page_id'), "field_id='".$FUNCS->cleanXSS($field_id)."' AND value='" . $DB->sanitize( $user->id ). "'" );
@@ -395,7 +396,7 @@
         function _process_activation(){
             global $FUNCS, $DB, $AUTH;
 
-            $data = (string)($_GET['key'] ?? '');
+            $data = ( isset($_GET['key']) && is_string($_GET['key']) ) ? $_GET['key'] : '';
             $data = str_replace( ' ', '+', $data );
             $parts = explode( '|', $data );
             if( count($parts) !== 4 ){
@@ -562,12 +563,12 @@
             list( $name, $key, $expiry, $hash ) = array_pad( explode( '|', $data, 4 ), 4, '' );
 
             // check if link has not expired
-            if( time() > $expiry ){
+            if( time() > (int)$expiry ){
                 return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
             }
 
             // next verify hash to make sure the data has not been tampered with.
-            if( $data !== $AUTH->get_hash($name, $key, $expiry) ){
+            if( !hash_equals($AUTH->get_hash($name, $key, $expiry), $data) ){
                 return $FUNCS->raise_error( $FUNCS->t('invalid_key') );
             }
 
@@ -660,7 +661,7 @@
                     $dest = $_SERVER["REQUEST_URI"];
                 }
                 elseif( $redirect=='2' ){ // link supplied as querystring parameter (this is default behaviour)
-                    $dest = $_GET['redirect'];
+                    $dest = ( isset($_GET['redirect']) && is_string($_GET['redirect']) ) ? $_GET['redirect'] : '';
                     $dest = $FUNCS->unhtmlentities( $dest, K_CHARSET );
                 }
                 else{ // link supplied as parameter to this tag
@@ -700,7 +701,7 @@
                     $dest = $_SERVER["REQUEST_URI"];
                 }
                 elseif( $redirect=='2' ){ // link supplied as querystring parameter (this is default behaviour)
-                    $dest = $_GET['redirect'];
+                    $dest = ( isset($_GET['redirect']) && is_string($_GET['redirect']) ) ? $_GET['redirect'] : '';
                     $dest = $FUNCS->unhtmlentities( $dest, K_CHARSET );
                 }
                 else{ // link supplied as parameter to this tag
@@ -816,8 +817,13 @@
     class KDummyPassword extends KUserDefinedField{
 
         function _render( $input_name, $input_id, $extra='', $dynamic_insertion=0 ){
+            // rendered as a core password field, but saved as the field it is (the page looks its type up when saving)
+            $type = $this->k_type;
             $this->k_type = 'password';
-            return KField::_render( $input_name, $input_id, $extra, $dynamic_insertion ); // Calling grandparent statically! Not a bug: https://bugs.php.net/bug.php?id=42016
+            $html = KField::_render( $input_name, $input_id, $extra, $dynamic_insertion ); // Calling grandparent statically! Not a bug: https://bugs.php.net/bug.php?id=42016
+            $this->k_type = $type;
+
+            return $html;
         }
 
         // Save to database
