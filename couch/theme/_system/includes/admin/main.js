@@ -274,11 +274,151 @@ COUCH.browseChooseFile = function( $button, file ) {
      * @return {String}
      */
     COUCH.quillGetHTML = function( quill, allowEmpty ) {
+        var html, inline = quill.__couch && quill.__couch.inline;
+
         if ( allowEmpty !== false && quill.getText().trim() === "" && !quill.root.querySelector( "img,video,iframe" ) ) {
             return "";
         }
 
-        return quill.getSemanticHTML ? COUCH.quillCleanHTML( quill.getSemanticHTML() ) : quill.root.innerHTML;
+        html = quill.getSemanticHTML ? COUCH.quillCleanHTML( quill.getSemanticHTML() ) : quill.root.innerHTML;
+
+        return inline ? COUCH.quillBlocksToLines( html, inline ) : html;
+    };
+
+    /**
+     * Elements that form a line of their own (as far as an editor of inline content can come across them)
+     */
+    COUCH.quillIsBlock = function( node ) {
+        return node.nodeType === 1 && /^(P|DIV|H[1-6]|BLOCKQUOTE|PRE|OL|UL|LI|TABLE|HR)$/.test( node.nodeName );
+    };
+
+    /**
+     * Regions with class='enter-br' or 'single-line' hold inline markup only: the paragraphs the editor
+     * works with are saved as lines - "<p>One</p><p>Two</p>" becomes "One<br>Two" ("br") or
+     * "One Two" ("single"). The server does the same to whatever gets posted (RichTextLineMode).
+     * @param  {String} html
+     * @param  {String} mode - "br" or "single"
+     * @return {String}
+     */
+    COUCH.quillBlocksToLines = function( html, mode ) {
+        var doc = new window.DOMParser().parseFromString( String( html ), "text/html" );
+        var run = doc.createElement( "div" ), lines = [], out = [], i, line;
+
+        function endRun() {
+            if ( run.firstChild ) {
+                lines.push( run.innerHTML );
+                run.innerHTML = "";
+            }
+        }
+
+        function collect( parent ) {
+            var node, next;
+
+            for ( node = parent.firstChild; node; node = next ) {
+                next = node.nextSibling;
+                if ( !COUCH.quillIsBlock( node ) ) {
+                    run.appendChild( node ); // text and inline elements side by side are one line
+                } else {
+                    endRun();
+                    if ( node.querySelector( "p,div,h1,h2,h3,h4,h5,h6,blockquote,pre,ol,ul,li,table" ) ) {
+                        collect( node ); // e.g. the items of a list
+                        endRun();
+                    } else {
+                        lines.push( node.innerHTML );
+                    }
+                }
+            }
+        }
+
+        collect( doc.body );
+        endRun();
+
+        for ( i = 0; i < lines.length; i++ ) {
+            line = lines[ i ].trim();
+            if ( /^<br\s*\/?>$/i.test( line ) ) line = ""; // an empty line
+            if ( mode === "single" ) {
+                line = line.replace( /\s*(?:<br\s*\/?>|[\r\n]+)\s*/gi, " " ).trim();
+                if ( line === "" ) continue;
+            }
+            out.push( line );
+        }
+        while ( out.length && out[ 0 ] === "" ) out.shift();
+        while ( out.length && out[ out.length - 1 ] === "" ) out.pop();
+
+        return out.join( mode === "single" ? " " : "<br>" );
+    };
+
+    /**
+     * The opposite for loading: "One<br>Two" becomes "<p>One</p><p>Two</p>", which is what the editor
+     * works with. Content saved as paragraphs earlier is kept the way it is.
+     * @param  {String} html
+     * @return {String}
+     */
+    COUCH.quillLinesToBlocks = function( html ) {
+        var doc, run, out = "", filled = false, node, next;
+
+        html = String( html );
+        if ( html.trim() === "" ) return html;
+
+        doc = new window.DOMParser().parseFromString( html, "text/html" );
+        run = doc.createElement( "p" );
+
+        function endRun() {
+            if ( run.textContent.trim() !== "" || run.querySelector( "*" ) ) {
+                out += run.outerHTML;
+                filled = true;
+            }
+            run.innerHTML = "";
+        }
+
+        function endLine() {
+            endRun();
+            if ( !filled ) out += "<p><br></p>"; // nothing between two line breaks: an empty line
+            filled = false;
+        }
+
+        for ( node = doc.body.firstChild; node; node = next ) {
+            next = node.nextSibling;
+            if ( node.nodeName === "BR" ) {
+                endLine();
+            } else if ( COUCH.quillIsBlock( node ) ) {
+                endRun();
+                out += node.outerHTML;
+                filled = true;
+            } else {
+                run.appendChild( node );
+            }
+        }
+        endRun();
+
+        return out;
+    };
+
+    /**
+     * Keeps the content of a 'single-line' editor on one line: line breaks that got in
+     * (pasted text) are replaced by spaces.
+     * @param {Quill} quill
+     */
+    COUCH.quillFlattenLines = function( quill ) {
+        var ops = quill.getContents().ops, breaks = [], pos = 0, i, j, text;
+
+        for ( i = 0; i < ops.length; i++ ) {
+            text = ops[ i ].insert;
+            if ( typeof text !== "string" ) {
+                pos++; // an embed
+                continue;
+            }
+            for ( j = 0; j < text.length; j++ ) {
+                if ( text.charAt( j ) === "\n" ) breaks.push( pos + j );
+            }
+            pos += text.length;
+        }
+        breaks.pop(); // the one that ends the content
+
+        for ( i = breaks.length - 1; i >= 0; i-- ) {
+            quill.deleteText( breaks[ i ], 1, "silent" );
+            quill.insertText( breaks[ i ], " ", "silent" );
+        }
     };
 
     /**
@@ -417,7 +557,9 @@ COUCH.browseChooseFile = function( $button, file ) {
             };
         }
 
-        quill = new window.Quill( container, {
+        // class='enter-br' ("br") or 'single-line' ("single"): the region holds inline markup only
+        var inline = ( config.inline === "br" || config.inline === "single" ) ? config.inline : "";
+        var options = {
             theme: "snow",
             modules: {
                 toolbar: {
@@ -425,16 +567,29 @@ COUCH.browseChooseFile = function( $button, file ) {
                     handlers: handlers
                 }
             }
-        });
+        };
+        if ( inline ) {
+            // nothing that formats a whole line (headings, lists, alignment..) - also not when pasted
+            options.formats = [ "bold", "italic", "underline", "strike", "script", "color", "background", "link", "code" ];
+        }
+        if ( inline === "single" ) {
+            options.modules.keyboard = {
+                bindings: {
+                    couchSingleLine: { key: "Enter", shiftKey: null, handler: function() { return false; } }
+                }
+            };
+        }
+
+        quill = new window.Quill( container, options );
 
         // The textarea is the single source of truth: it keeps the stored value, byte for byte,
         // until the user actually changes something in the editor.
-        var state = quill.__couch = { textarea: textarea, edited: false };
+        var state = quill.__couch = { textarea: textarea, edited: false, inline: inline };
         textarea.dataset.kDirty = "0";
 
         if ( textarea.value ) {
-            COUCH.quillSetHTML( quill, textarea.value );
-        } else if ( config.rtl ) {
+            COUCH.quillSetHTML( quill, inline === "br" ? COUCH.quillLinesToBlocks( textarea.value ) : textarea.value );
+        } else if ( config.rtl && !inline ) {
             quill.formatLine( 0, 1, { direction: "rtl", align: "right" }, "silent" );
         }
 
@@ -442,6 +597,9 @@ COUCH.browseChooseFile = function( $button, file ) {
             if ( source === "user" ) {
                 state.edited = true;
                 textarea.dataset.kDirty = "1";
+                if ( inline === "single" ) {
+                    COUCH.quillFlattenLines( quill );
+                }
             }
             if ( state.edited ) {
                 textarea.value = COUCH.quillGetHTML( quill );

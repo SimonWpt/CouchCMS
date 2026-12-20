@@ -34,6 +34,14 @@ upgraded in place. Work on a copy of the site and keep the MySQL database until 
    * **Rich text** is edited with Quill instead of CKEditor. Stored HTML is displayed unchanged, but
      markup Quill does not know (custom classes, complex tables, embedded scripts) is dropped when such a
      field is edited and saved again. CKEditor-specific `config.js` customizations and custom toolbars no longer apply.
+     - The event `ckeditor_alter_config` became `quill_alter_config` (toolbar and height of single regions;
+       example in `couch/addons/kfunctions.example.php`).
+     - Quill has no `enterMode`. A region that is output inside a heading, a link or the like and
+       therefore must not contain `<p>` gets one of two classes instead:
+       `<cms:editable type='richtext' class='enter-br' ... />` saves the lines joined by `<br>`,
+       `class='single-line'` allows one line only. Both offer inline formats only (bold, italic, link, ...).
+       `class='ck-enter-br'` of the widespread CKEditor tweak is understood as `enter-br`. Content saved
+       with paragraphs before is converted the next time the page is saved.
    * **File browser**: KCFinder is gone; the built-in media browser uses the same `couch/uploads/` folders.
    * **Addons** that send their own SQL keep working as long as they use the `$DB` object; the most
      common MySQL constructs are translated. Direct `mysql_*`/`mysqli_*` calls must be rewritten.
