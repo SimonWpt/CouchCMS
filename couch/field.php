@@ -359,6 +359,15 @@
             else{
                 $this->data = ($this->k_type=='textarea' && $this->no_xss_check) ? $post_val : $FUNCS->cleanXSS( $post_val );
             }
+            if( $this->k_type=='richtext' ){
+                // class='enter-br' / 'single-line': the region holds inline markup only, whatever was posted
+                $line_mode = \CouchCMS\Domain\RichTextLineMode::fromFieldClass( is_string($this->class) ? $this->class : '' );
+                if( $line_mode->isInline() ){
+                    // joined the way the sanitizer above writes a line break, so that saving the value again changes nothing
+                    $line_break = ( $this->trust_mode==0 || K_HTML4_SELFCLOSING_TAGS ) ? '<br>' : '<br />';
+                    $this->data = $line_mode->apply( (string)$this->data, $line_break );
+                }
+            }
             $this->modified = ( strcmp( (string)$this->orig_data, (string)$this->data )==0 ) ? false : true; // values unchanged
         }
 
@@ -730,25 +739,53 @@
                 );
             }
 
-            $heightPx = ( $f->height && $f->height > 0 ) ? (int)$f->height : 240;
+            // class='enter-br' / 'single-line': the region holds inline markup only (see RichTextLineMode),
+            // so the buttons that format whole blocks are of no use
+            $lineMode = \CouchCMS\Domain\RichTextLineMode::fromFieldClass( is_string($f->class) ? $f->class : '' );
+            if( $lineMode->isInline() ){
+                $inlineFormats = array( 'bold', 'italic', 'underline', 'strike', 'script', 'color', 'background', 'link', 'code', 'clean' );
+                $inlineGroups = array();
+                foreach( $toolbarGroups as $group ){
+                    $buttons = array();
+                    foreach( $group as $btn ){
+                        $format = is_array( $btn ) ? (string)array_key_first( $btn ) : (string)$btn;
+                        if( in_array($format, $inlineFormats, true) ){
+                            $buttons[] = $btn;
+                        }
+                    }
+                    if( count($buttons) ) $inlineGroups[] = $buttons;
+                }
+                $toolbarGroups = count( $inlineGroups ) ? $inlineGroups : array( array('bold', 'italic', 'underline'), array('clean') );
+            }
+
+            $defaultHeight = match( $lineMode ){
+                \CouchCMS\Domain\RichTextLineMode::SingleLine => 40,
+                \CouchCMS\Domain\RichTextLineMode::LineBreaks => 90,
+                default => 240,
+            };
+            $heightPx = ( $f->height && $f->height > 0 ) ? (int)$f->height : $defaultHeight;
             $widthCss = ( $f->width && $f->width > 0 ) ? ((int)$f->width . 'px') : '100%';
 
             $quillConfig = array(
                 'toolbar'   => $toolbarGroups,
                 'rtl'       => (bool)$rtl,
                 'height'    => $heightPx,
-                'browseUrl' => $browseUrl,
+                'browseUrl' => $lineMode->isInline() ? '' : $browseUrl,
+                'inline'    => $lineMode->value, // '' (paragraphs), 'br' or 'single'
             );
 
             // HOOK: quill_alter_config
             $FUNCS->dispatch_event( 'quill_alter_config', array(&$quillConfig, $f, $input_name, $input_id, $dynamic_insertion) );
+            if( isset($quillConfig['height']) && is_numeric($quillConfig['height']) && $quillConfig['height'] > 0 ){
+                $heightPx = (int)$quillConfig['height']; // a listener may have changed it
+            }
 
             $encodedConfig = htmlspecialchars( json_encode($quillConfig, JSON_THROW_ON_ERROR), ENT_QUOTES, K_CHARSET );
             $escapedName   = htmlspecialchars( (string)$input_name, ENT_QUOTES, K_CHARSET );
             $escapedId     = htmlspecialchars( (string)$input_id, ENT_QUOTES, K_CHARSET );
             $escapedValue  = htmlspecialchars( (string)$value, ENT_QUOTES, K_CHARSET );
 
-            $html .= '<div class="k-quill-wrap" style="width:' . $widthCss . ';">' . "\n";
+            $html .= '<div class="k-quill-wrap' . ( $lineMode->isInline() ? ' k-quill-inline' : '' ) . '" style="width:' . $widthCss . ';">' . "\n";
             $html .= '<textarea class="k_quill_textarea" name="' . $escapedName . '" id="' . $escapedId . '" data-k-quill="' . $encodedConfig . '" style="display:none;">' . $escapedValue . '</textarea>' . "\n";
             $html .= '<div id="' . $escapedId . '_quill" class="k-quill-editor"' . ($rtl ? ' dir="rtl"' : '') . ' style="min-height:' . $heightPx . 'px;"></div>' . "\n";
             $html .= '</div>' . "\n";
@@ -776,7 +813,7 @@
 
             return '<link rel="stylesheet" href="' . htmlspecialchars($quillCssUrl, ENT_QUOTES, K_CHARSET) . '">' . "\n" .
                    '<script src="' . htmlspecialchars($quillJsUrl, ENT_QUOTES, K_CHARSET) . '"></script>' . "\n" .
-                   '<style>.k-quill-wrap{background:#fff;}.k-quill-editor{min-height:180px;font-size:14px;}.k-quill-editor .ql-editor{min-height:180px;}</style>';
+                   '<style>.k-quill-wrap{background:#fff;}.k-quill-editor{min-height:180px;font-size:14px;}.k-quill-editor .ql-editor{min-height:180px;}.k-quill-inline .k-quill-editor .ql-editor{min-height:inherit;}</style>';
         }
 
         // Returns the JavaScript helpers of the richtext editor (COUCH.initQuill() etc.) for pages that do not

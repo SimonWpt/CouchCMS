@@ -23,6 +23,9 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
 - The automatically created default page of a template is part of `content/` and its index right away;
   a default page with a restricted access level keeps that level after `bin/couch content:rebuild`
 - `cms:show` / `cms:get` on an array output the word `Array` without raising a PHP warning
+- Richtext regions for inline content: `class='enter-br'` saves lines joined by `<br>` instead of
+  paragraphs, `class='single-line'` allows a single line (replacement for CKEditor's `enterMode`);
+  a `quill_alter_config` listener can set the height of a region
 - Redirects to the login page no longer send the unparsed template as response body
 - Search and `LIKE` comparisons are case-insensitive for non-ASCII characters (e.g. umlauts)
 - `cms:date` with `%` format specifiers uses the `intl` extension; the legacy locale names
