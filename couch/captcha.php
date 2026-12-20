@@ -42,38 +42,25 @@
     //require_once( K_COUCH_DIR.'header.php' );
 
 
-    require( K_COUCH_DIR. 'includes/securimage/securimage.php' );
-    class securimage_ex extends securimage{
-        var $captcha_num;
-        function __construct(){
-            parent::__construct();
-
-            // get the control's name from querystring
-            $this->captcha_num = intval($_GET['c']);
-        }
-
-        function saveData(){
-            $slots = array();
-            foreach( array_keys($_SESSION) as $k ){
-                if( str_starts_with((string)$k, 'securimage_code_value') ){
-                    $slots[] = $k;
-                }
-            }
-            if( count($slots) >= 5 ){
-                foreach( array_slice($slots, 0, count($slots) - 4) as $oldKey ){
-                    unset( $_SESSION[$oldKey] );
-                }
-            }
-            $_SESSION['securimage_code_value'.$this->captcha_num] = strtolower($this->code);
-        }
-
-        function validate(){
-            return false;
-        }
-    }
+    // Standalone on purpose (no header.php): the image must be cheap to produce.
+    require_once( dirname(K_COUCH_DIR) . '/vendor/autoload.php' );
 
     if( isset($_GET['c']) && is_string($_GET['c']) && preg_match('/^\d{1,4}$/', $_GET['c']) === 1 ){
-        $img = new securimage_ex();
-        $img->ttf_file = K_COUCH_DIR. 'includes/securimage/elephant.ttf';
-        $img->show();
+        if( session_id() == '' ){ // the session holds the code until the form is validated
+            session_start();
+        }
+
+        $captcha = new \CouchCMS\Security\Captcha();
+        $code = $captcha->generateCode( 4 );
+        $captcha->remember( $_SESSION, (int)$_GET['c'], $code );
+        $png = $captcha->render( $code );
+
+        while( ob_get_level() ){ ob_end_clean(); }
+        header( 'Content-Type: image/png' );
+        header( 'Content-Length: ' . strlen($png) );
+        header( 'Cache-Control: no-store, no-cache, must-revalidate' );
+        header( 'Pragma: no-cache' );
+        header( 'Expires: Sun, 1 Jan 2000 12:00:00 GMT' );
+        header( 'X-Content-Type-Options: nosniff' );
+        echo $png;
     }

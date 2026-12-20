@@ -9,10 +9,13 @@
     $fn = ( isset($_GET['fn']) ) ? $_GET['fn'] : '/';
     $nonce = $FUNCS->create_nonce( 'bulk_upload_'.$tpl.'_'.$fid.'_'.$fn );
 
-    $upload_link = K_ADMIN_URL . 'uploader.php?tpl='.$tpl.'&fid='.$fid.'&fn='.$fn.'&nonce='. $nonce;
+    $upload_link = K_ADMIN_URL . 'uploader.php?tpl='.$tpl.'&fid='.$fid.'&fn='.rawurlencode( (string)$fn ).'&nonce='. $nonce;
     if( $cid && $rid ) $upload_link .= '&cid='.$cid.'&rid='.$rid;
 
     $lang = str_replace( '-', '_', strtolower( K_ADMIN_LANG ) );
+
+    // the same limit as in the media browser: what php.ini accepts
+    $max_file_size = (new \CouchCMS\Admin\MediaManagerController( (string)$Config['UserFilesAbsolutePath'], (string)$Config['k_append_url'] . (string)$Config['UserFilesPath'] ))->maxFileSizeBytes();
 
 ?>
 <!DOCTYPE html>
@@ -153,18 +156,18 @@ $(function() {
 
     $("#uploader").pluploadQueue({
         // General settings
-        runtimes: 'html5,flash,silverlight,html4',
-        url: '<?php echo $upload_link; ?>',
+        runtimes: 'html5,html4',
+        url: <?php echo json_encode( $upload_link, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES ); ?>,
 
         file_data_name: 'NewFile',
         chunk_size: '1mb',
 
         filters: {
             // Maximum file size
-            max_file_size: '2mb',
+            max_file_size: <?php echo ( $max_file_size === PHP_INT_MAX ) ? 0 : (int)$max_file_size; ?>, // bytes; 0: no limit
             // Specify what files to browse for
             mime_types: [
-                {title: "Image files", extensions: "jpg,jpeg,gif,png,bmp"}
+                {title: "Image files", extensions: "jpg,jpeg,gif,png,webp"}
             ]
         },
 
@@ -173,12 +176,6 @@ $(function() {
 
         // Enable ability to drag'n'drop files onto the widget (currently only HTML5 supports that)
         dragdrop: true,
-
-        // Flash settings
-        flash_swf_url: '<?php echo K_ADMIN_URL . 'includes/plupload/'; ?>Moxie.swf',
-
-        // Silverlight settings
-        silverlight_xap_url: '<?php echo K_ADMIN_URL . 'includes/plupload/'; ?>Moxie.xap',
 
         init: {
             FileUploaded: function(up, file, info) {

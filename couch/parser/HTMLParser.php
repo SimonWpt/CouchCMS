@@ -89,16 +89,18 @@
                     }
 
                     if( strlen($attr[0]) ){
-                        $val = $attr[0];
-
-                        // normalize (decode) all entities before hunting for XSS elements
-                        $val = $this->normalize_entities( $val );
-
-                        // sanitize
-                        $val = $this->sanitize( $val );
-
-                        if( $this->escape_tag ){ $val = $FUNCS->escape_HTML( $val ); }
-                        $attr[0] = $val;
+                        if( $this->escape_tag ){
+                            // the tag is shown as text: defuse and escape its attributes
+                            $val = $this->normalize_entities( $attr[0] );
+                            $val = $this->sanitize( $val );
+                            $attr[0] = $FUNCS->escape_HTML( $val );
+                        }
+                        else{
+                            // the tag is passed on as markup: keep known-harmless attributes only,
+                            // re-written quoted and escaped (no event handlers, no 'style', no 'javascript:' URLs,
+                            // and no value that closes the tag to open another one)
+                            $attr[0] = (new \CouchCMS\Security\AttributeSanitizer())->sanitize( (string)$name, (string)$attr[0], defined('K_CHARSET') ? (string)K_CHARSET : 'UTF-8' );
+                        }
                     }
 
                     // if tag being used within comments, strip off attributes (except href of 'a' tag)

@@ -5,6 +5,7 @@ parameters:
         - tests
     scanFiles:
         - couch/parser/parser.php
+        - couch/parser/HTMLParser.php
         - couch/route.php
     treatPhpDocTypesAsCertain: false
     tmpDir: /tmp/phpstan-couchcms

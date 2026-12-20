@@ -37,6 +37,26 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
   lines (use `class='enter-br'`): sites carrying the class without the tweak keep their paragraphs
 - Fixed PHP warnings in folder views, in the page list of the admin panel, in `cms:db_fields` and in
   the definition of Mosaic regions
+- Security: values coming from visitors (query string, front-end forms, comments) and the regions saved
+  in the admin panel keep known-harmless HTML attributes only. The former word list let event handlers it
+  did not know through (`onbeforetoggle`, ...), and an encoded `">` in an attribute value could open a tag
+  of the visitor's choice such as `<iframe>` or `<base>` (upstream issue #95). `style` is limited to text
+  formatting (no `position`, no `url()`); words like "description" are no longer rewritten to "desxxxcription"
+- Security: the bulk upload dialog of galleries encodes the folder name for its script block (upstream
+  issue #126); the Flash and Silverlight uploaders (`Moxie.swf`, `Moxie.xap`) are removed
+- Security: every tag in a query string parameter reaches the templates as text (`cms:gpc`, `$_GET`): a link
+  can no longer place formatting, links or images in a page that shows one of its parameters
+- Removed the last bundled third-party code of 2008-2010:
+  * Securimage: the image of `<cms:input type='captcha' />` is drawn by `CouchCMS\Security\Captcha`
+    (code from `random_int()`, a code is good for one attempt)
+  * the FCKeditor file connector: the bulk upload of galleries stores its images through the media browser's
+    code (same checks of name, type and content; upload limit from `php.ini` instead of a fixed 2 MB;
+    JPEG, PNG, GIF and WebP)
+  * NicEdit: regions of `type='nicedit'` are edited with the richtext editor (Quill), their `buttons` are
+    mapped to its toolbar
+- Security: stored settings, list/form configurations and template caches are unserialized without letting
+  them instantiate classes other than the template nodes they are made of
+- Fixed PHP warnings in the bulk upload of galleries and in `cms:field` with a `header`
 - `cms:date` with `%` format specifiers uses the `intl` extension; the legacy locale names
   (`german`, `french`, `de_DE.UTF-8`, ...) are still understood
 

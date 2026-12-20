@@ -1120,15 +1120,8 @@
                 if ( session_id() == '' ) { // session needed for validation
                     session_start();
                 }
-                $var = 'securimage_code_value'.$this->captcha_num;
-                $correct_code = false;
-                if( isset($_SESSION[$var]) && !empty($_SESSION[$var]) ){
-                    $expected = (string)$_SESSION[$var];
-                    unset( $_SESSION[$var] ); // Always invalidate immediately on attempt to prevent brute-force
-                    if( hash_equals($expected, strtolower(trim((string)$this->get_data()))) ){
-                        $correct_code = true;
-                    }
-                }
+                // a code is good for one attempt only (no brute force against the same image)
+                $correct_code = (new \CouchCMS\Security\Captcha())->check( $_SESSION, (int)$this->captcha_num, (string)$this->get_data() );
 
                 if( !$correct_code ) $this->err_msg = 'Incorrect';
                 return $correct_code;

@@ -1100,6 +1100,7 @@
                         if( $f->k_type == 'image' ){
                             // Resize
                             $resized = 0;
+                            $exifdata = array();
                             $domain_prefix = $Config['k_append_url'] . $Config['UserFilesPath'] . 'image/';
 
                             if( extension_loaded('gd') && function_exists('gd_info') ){

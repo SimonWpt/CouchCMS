@@ -11,7 +11,7 @@
         function __construct(){
             global $FUNCS;
 
-            $cache_value = @unserialize( base64_decode($FUNCS->get_setting($this->cache_key)) );
+            $cache_value = @unserialize( (string)base64_decode((string)$FUNCS->get_setting($this->cache_key)), array('allowed_classes'=>false) );
             if( is_array($cache_value) ){
                 $this->routes = $cache_value;
             }

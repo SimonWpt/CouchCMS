@@ -5162,7 +5162,7 @@ FORM;
                 if( !is_null($class) ){ $field['class'] = $class; }
                 if( !is_null($header) ){
                     foreach( $node->attributes as $attr ){
-                        if( $attr['name']=='header' ){
+                        if( ($attr['name'] ?? '')=='header' ){
                             switch( $attr['value_type'] ){
                                 case K_VAL_TYPE_LITERAL:
                                     $field['header'] = $attr['value'];

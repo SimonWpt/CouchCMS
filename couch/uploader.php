@@ -195,33 +195,26 @@
 
         $k_tmp_state->assembled = true;
 
-        // Time to move the temp file to the right folder
-        $_FILES['NewFile']['name'] = $fileName;
-        $_FILES['NewFile']['size'] = @filesize( $filePath );
-        $_FILES['NewFile']['tmp_name'] = $filePath;
-        $_FILES['NewFile']['error'] = 0;
-
-        // get our existing uploader into action
-        define( 'K_GALLERY_UPLOAD', 1 );
-        require_once( K_COUCH_DIR. 'includes/fileuploader/connector.php' );
-
-        $_GET['Type'] = 'Image';
-        // create destination folder if required
+        // Time to move the assembled file to the gallery's folder: the media browser's code checks the name,
+        // the extension and the content and never leaves the folder for images.
         $fn = trim( implode('/', array_map(array($FUNCS,'get_clean_url'), explode('/', $fn))), '/' );
-        $fpath = $Config['UserFilesAbsolutePath'] . 'image/';
-        $fpath .= ( $fn ) ? $fn . '/' : '';
-        $res = CreateServerFolder( $fpath );
-        if( $res ) die( $res );
-        // move the file
-        global $_K_IMAGE; // will contain either full url of the uploaded image or error
-        $_GET['Command'] = 'FileUpload';
-        $_GET['CurrentFolder'] = $fn;
-        DoResponse();
+        try{
+            $k_media = new \CouchCMS\Admin\MediaManagerController( (string)$Config['UserFilesAbsolutePath'], (string)$Config['k_append_url'] . (string)$Config['UserFilesPath'] );
 
-        // success?
-        if( $FUNCS->is_error($_K_IMAGE) ){
-            die( $_K_IMAGE->err_msg );
+            // create destination folder if required
+            $k_folder = '';
+            foreach( explode('/', $fn) as $k_segment ){
+                if( $k_segment !== '' ){
+                    $k_folder = $k_media->createFolder( 'image', $k_folder, $k_segment );
+                }
+            }
+
+            $k_stored = $k_media->storeUploadedFile( 'image', $k_folder, array('name'=>$fileName, 'tmp_name'=>$filePath, 'size'=>(int)@filesize($filePath), 'error'=>UPLOAD_ERR_OK), false );
         }
+        catch( \InvalidArgumentException | \RuntimeException $e ){
+            die( htmlspecialchars($e->getMessage(), ENT_QUOTES, K_CHARSET) ); // the reason, in the words of the media browser
+        }
+        $_K_IMAGE = $k_stored['url']; // full url of the uploaded image
 
         // Move on to create a cloned page using the uploaded image
         $path_parts = $FUNCS->pathinfo( $fileName );
@@ -258,7 +251,7 @@
 
         // find the image field (set 'required' off for all other fields as we go)
         // also find the relation field if specified
-        if( $cid && $rid ) $find_related=1;
+        $find_related = ( $cid && $rid ) ? 1 : 0;
         for( $x=0; $x<count($pg->fields); $x++ ){
             $f = &$pg->fields[$x];
             if( !$f->system ){

@@ -2182,7 +2182,7 @@
 
         function get_setting_ex( $key, $default=null ){
             $val = $this->get_setting( $key, $default );
-            $val = ( $val!==$default ) ? @unserialize( base64_decode($val) ) : $default;
+            $val = ( $val!==$default ) ? @unserialize( (string)base64_decode((string)$val), array('allowed_classes'=>false) ) : $default;
 
             return $val;
         }
@@ -2497,16 +2497,17 @@
             return $value;
         }
 
-        function sanitize_deep( $arr ){
+        // $allowed_html_tags: '' keeps the harmless tags as markup, 'none' turns every tag into text
+        function sanitize_deep( $arr, $allowed_html_tags='' ){
             $tmp = array();
 
             foreach( $arr as $k=>$v ){
-                $k = $this->cleanXSS( $k );
+                $k = $this->cleanXSS( $k, 0, $allowed_html_tags );
                 if( is_array($v) ){
-                    $tmp[$k] = $this->sanitize_deep( $v );
+                    $tmp[$k] = $this->sanitize_deep( $v, $allowed_html_tags );
                 }
                 else{
-                    $tmp[$k] = $this->cleanXSS( $v );
+                    $tmp[$k] = $this->cleanXSS( $v, 0, $allowed_html_tags );
                 }
             }
 
@@ -4594,7 +4595,7 @@ OUT;
             $func = $f->not_active;
             if( $func ){
                 if( is_string($func) ){
-                    $func = @unserialize( base64_decode($func) );
+                    $func = @unserialize( (string)base64_decode((string)$func), array('allowed_classes'=>false) );
                     if( is_array($func) ){ $f->not_active = $func; }
                 }
 
@@ -4723,7 +4724,7 @@ OUT;
             $func = $f->not_active;
             if( $func ){
                 if( is_string($func) ){
-                    $func = @unserialize( base64_decode($func) );
+                    $func = @unserialize( (string)base64_decode((string)$func), array('allowed_classes'=>false) );
                     if( is_array($func) ){ $f->not_active = $func; }
                 }
 
