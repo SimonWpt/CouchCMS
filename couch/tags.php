@@ -1232,6 +1232,8 @@
             $p0 = $params[0]['rhs'];
             if( is_array($p0) ) return;
 
+            // a variable that is not set yet (or holds text) counts from 0; PHP 8 throws on '' + 1
+            $p0 = is_numeric($p0) ? (float) $p0 : 0;
             $p1 = isset($params[1]['rhs']) && is_numeric($params[1]['rhs']) ? (float) $params[1]['rhs'] : 1;
             $CTX->set( $var, $p0+$p1, 'parent' );
 
@@ -1247,6 +1249,8 @@
             $p0 = $params[0]['rhs'];
             if( is_array($p0) ) return;
 
+            // a variable that is not set yet (or holds text) counts from 0; PHP 8 throws on '' - 1
+            $p0 = is_numeric($p0) ? (float) $p0 : 0;
             $p1 = isset($params[1]['rhs']) && is_numeric($params[1]['rhs']) ? (float) $params[1]['rhs'] : 1;
             $CTX->set( $var, $p0-$p1, 'parent' );
 
