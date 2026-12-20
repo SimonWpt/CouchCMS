@@ -7,8 +7,11 @@ Moving a site from upstream CouchCMS (MySQL) to this fork
 This fork stores its data in SQLite and requires PHP 8.5, so an existing site is migrated rather than
 upgraded in place. Work on a copy of the site and keep the MySQL database until the result has been checked.
 
-1. Bring the old site to upstream CouchCMS 2.4 first and log in to its admin panel once, so that its
-   database schema is current. Take a backup of the MySQL database and of `couch/uploads/`.
+1. Check the version of the old site (`K_COUCH_VERSION` in its `couch/header.php`). Sites running
+   upstream CouchCMS 2.2 or later can be migrated as they are. An older site has to be brought to upstream
+   CouchCMS 2.4 first (install it over the old site and log in to its admin panel once), because the data
+   conversions of those releases are not part of this code base. Take a backup of the MySQL database and
+   of `couch/uploads/`.
 
 2. Set up the new code base as described in INSTALL.md (steps 1 to 3), but do not run the installer.
    Take over your settings from the old `couch/config.php` by hand: the `K_DB_*` settings no longer
@@ -40,8 +43,12 @@ upgraded in place. Work on a copy of the site and keep the MySQL database until 
        therefore must not contain `<p>` gets one of two classes instead:
        `<cms:editable type='richtext' class='enter-br' ... />` saves the lines joined by `<br>`,
        `class='single-line'` allows one line only. Both offer inline formats only (bold, italic, link, ...).
-       `class='ck-enter-br'` of the widespread CKEditor tweak is understood as `enter-br`. Content saved
-       with paragraphs before is converted the next time the page is saved.
+       The classes of the widespread CKEditor tweak (`ck-enter-br` etc.) have no effect: to get the
+       behaviour, rename `class='ck-enter-br'` to `class='enter-br'` in the template. Content that was
+       saved with paragraphs is then converted the next time its page is saved.
+   * **Search**: `cms:search` selects and ranks pages like MySQL did (whole words of four characters or
+     more, `word*` for the beginning of a word, accents and case ignored). The one difference: MySQL's list
+     of English stop words is not applied, so words like "also" or "will" can be found.
    * **File browser**: KCFinder is gone; the built-in media browser uses the same `couch/uploads/` folders.
    * **Addons** that send their own SQL keep working as long as they use the `$DB` object; the most
      common MySQL constructs are translated. Direct `mysql_*`/`mysqli_*` calls must be rewritten.

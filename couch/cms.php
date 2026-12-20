@@ -229,7 +229,7 @@
                     $PAGE->year = $year;
                 }
                 elseif( $folder_name ){
-                    if( !$PAGE->changed_from_folder_to_page ){ // can happen with nested pages
+                    if( empty($PAGE->changed_from_folder_to_page) ){ // can happen with nested pages
                         $PAGE->is_folder_view = 1;
                         $PAGE->folder_name = $folder_name;
                     }

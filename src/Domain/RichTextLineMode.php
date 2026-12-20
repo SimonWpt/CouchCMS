@@ -14,7 +14,9 @@ namespace CouchCMS\Domain;
  *   class='enter-br'     the Enter key starts a new line, the lines are saved joined by <br>
  *   class='single-line'  the content is one single line
  *
- * 'ck-enter-br' is accepted for templates written for the "enterMode" tweak of the former CKEditor.
+ * The class names of the "enterMode" tweak of the former CKEditor ('ck-enter-br' etc.) deliberately have no
+ * effect: they are found in templates of sites that never had the tweak's listener installed, whose
+ * content is therefore stored as paragraphs and must not be converted behind the editor's back.
  */
 enum RichTextLineMode: string
 {
@@ -41,7 +43,7 @@ enum RichTextLineMode: string
 
         foreach ($names === false ? [] : $names as $name) {
             $mode = match ($name) {
-                'enter-br', 'ck-enter-br' => self::LineBreaks,
+                'enter-br' => self::LineBreaks,
                 'single-line' => self::SingleLine,
                 default => null,
             };

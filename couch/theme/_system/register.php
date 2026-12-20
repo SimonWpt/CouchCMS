@@ -1459,6 +1459,7 @@
         global $FUNCS, $CTX;
 
         $can_update = $CTX->get( 'k_can_update' );
+        $html = '';
 
         if( $can_update ){
             $link = $CTX->get( 'k_update_link' );

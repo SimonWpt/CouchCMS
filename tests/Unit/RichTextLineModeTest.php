@@ -17,7 +17,8 @@ final class RichTextLineModeTest extends TestCase
         self::assertSame(RichTextLineMode::Paragraphs, RichTextLineMode::fromFieldClass('wide enter-brx'));
         self::assertSame(RichTextLineMode::LineBreaks, RichTextLineMode::fromFieldClass('enter-br'));
         self::assertSame(RichTextLineMode::LineBreaks, RichTextLineMode::fromFieldClass("  wide\tEnter-BR "));
-        self::assertSame(RichTextLineMode::LineBreaks, RichTextLineMode::fromFieldClass('ck-enter-br'), 'name of the former CKEditor tweak');
+        self::assertSame(RichTextLineMode::Paragraphs, RichTextLineMode::fromFieldClass('ck-enter-br'), 'the class of the CKEditor tweak has no effect');
+        self::assertSame(RichTextLineMode::Paragraphs, RichTextLineMode::fromFieldClass('ck-enter-p ck-shiftenter-br'));
         self::assertSame(RichTextLineMode::SingleLine, RichTextLineMode::fromFieldClass('single-line'));
         self::assertSame(RichTextLineMode::SingleLine, RichTextLineMode::fromFieldClass('single-line enter-br'), 'the first one wins');
 

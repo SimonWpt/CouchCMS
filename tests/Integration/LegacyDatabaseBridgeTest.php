@@ -212,6 +212,9 @@ final class LegacyDatabaseBridgeTest extends TestCase
         };
 
         self::assertSame(1, $hits('+über'));
+        self::assertSame(1, $hits('+uber'), 'accents make no difference (utf8_general_ci)');
+        self::assertSame(0, $hits('+offnung'), 'whole words only');
+        self::assertSame(1, $hits('+offnung*'));
         self::assertSame(1, $hits('+ÄRGER'));
         self::assertSame(1, $hits('+öffnungszeiten'));
         self::assertSame(1, $hits('+paradies +täglich'));
@@ -222,6 +225,45 @@ final class LegacyDatabaseBridgeTest extends TestCase
         self::assertCount(1, $this->db->select('couch_fulltext', ['page_id'], "title LIKE '%über%'"));
         self::assertCount(1, $this->db->select('couch_fulltext', ['page_id'], "title LIKE 'ÜBER U_S'"));
         self::assertCount(0, $this->db->select('couch_fulltext', ['page_id'], "title LIKE '100\\%' ESCAPE '\\'"));
+    }
+
+    public function testSearchResultsAreRankedByRelevance(): void
+    {
+        $texts = [
+            1 => ['Sommerfest', 'Das Sommerfest der Schule findet im Juli statt.'],
+            2 => ['Schule', 'Schule, Schule und nochmals Schule: alles über unsere Schule.'],
+            3 => ['Mensa', 'Der Speiseplan der Mensa hängt aus.'],
+            4 => ['Anfahrt', 'So finden Sie den Weg zum Sommerfest und zum Parkplatz.'],
+            5 => ['Impressum', 'Angaben zum Betreiber dieser Seiten.'],
+            6 => ['Kontakt', 'Telefon und Sprechzeiten des Sekretariats.'],
+        ];
+        foreach ($texts as $id => [$title, $content]) {
+            $this->db->insert('couch_fulltext', ['page_id' => $id, 'title' => $title, 'content' => $content]);
+        }
+
+        // the query of <cms:search>: relevance in natural language mode, selection in boolean mode
+        $search = function (string $keywords): array {
+            $kw = $this->db->sanitize($keywords);
+            $rows = $this->db->raw_select(
+                "SELECT cf.page_id, ((MATCH(cf.content) AGAINST ('{$kw}') * 1) + (MATCH(cf.title) AGAINST ('{$kw}') * 1.25)) as score "
+                . 'FROM couch_fulltext cf '
+                . "WHERE ((MATCH(cf.content) AGAINST ('{$kw}' IN BOOLEAN MODE) * 1) + (MATCH(cf.title) AGAINST ('{$kw}' IN BOOLEAN MODE) * 1.25)) "
+                . 'ORDER BY score DESC',
+            );
+
+            return array_map(static fn(array $r): int => is_numeric($r['page_id'] ?? null) ? (int) $r['page_id'] : 0, $rows);
+        };
+
+        self::assertSame([2, 1], $search('+schule'), 'the page about the school comes first');
+        self::assertSame([1, 4], $search('+sommerfest'), 'a hit in the title outweighs one in the text');
+        self::assertSame([1], $search('+sommerfest +schule'));
+        // as in MySQL each column is judged on its own: the title of page 1 has the word and not the excluded one
+        self::assertSame([1, 4], $search('+sommerfest -schule'));
+        self::assertSame([1], $search('+sommerfest -parkplatz'));
+        self::assertSame([], $search('+sommer'));
+        self::assertSame([1, 4], $search('+sommer*'));
+        self::assertSame([3], $search('+"Speiseplan +der +Mensa"'));
+        self::assertSame([], $search('+"Mensa +Speiseplan"'));
     }
 
     public function testCompatibilityFunctionsExistOnEveryNewConnection(): void

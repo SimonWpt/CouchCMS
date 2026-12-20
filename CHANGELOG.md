@@ -28,6 +28,15 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
   a `quill_alter_config` listener can set the height of a region
 - Redirects to the login page no longer send the unparsed template as response body
 - Search and `LIKE` comparisons are case-insensitive for non-ASCII characters (e.g. umlauts)
+- `cms:search` finds and ranks pages the way MySQL's full-text search did: whole words of at least four
+  characters (`word*` for words beginning with it), accents and case ignored, results ordered by relevance.
+  MySQL's list of English stop words is not applied
+- `bin/couch migrate:mysql-to-flatfile` accepts sites running CouchCMS 2.2 or later (was: 2.4 only) and
+  refuses a source with two fields of the same name in one template
+- The class `ck-enter-br` of the former CKEditor tweak no longer switches a richtext region to `<br>`
+  lines (use `class='enter-br'`): sites carrying the class without the tweak keep their paragraphs
+- Fixed PHP warnings in folder views, in the page list of the admin panel, in `cms:db_fields` and in
+  the definition of Mosaic regions
 - `cms:date` with `%` format specifiers uses the `intl` extension; the legacy locale names
   (`german`, `french`, `de_DE.UTF-8`, ...) are still understood
 

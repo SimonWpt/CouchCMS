@@ -555,7 +555,7 @@
             $arr_types = array();
             $neg = 0;
             $neg_types = 0;
-            if( !$pg->error ){
+            if( empty($pg->error) ){
                 if( $names ){
                     // Negation?
                     $neg = 0;
@@ -630,7 +630,7 @@
                     $vars['searchable'] = $f->searchable;
                     $vars['search_type'] = $f->search_type;
                     $vars['order'] = $f->k_order;
-                    if( !$pg->tpl_is_clonable || ($pg->tpl_is_clonable && ($page || $bound)) ){
+                    if( empty($pg->tpl_is_clonable) || ($page || $bound) ){
                         $vars['data'] = $f->get_data( 1 );
                     }
                     else{
