@@ -1084,6 +1084,25 @@ final class LegacyDatabaseBridge
         // would never match "Über".
         $pdo->createFunction('K_LOWER', static fn(mixed $v): string => is_scalar($v) ? mb_strtolower((string) $v, 'UTF-8') : '', 1);
 
+        // Full-text search (MATCH ... AGAINST), see translateMatchAgainst()
+        $fullText = new FullTextSearch();
+        $string = static fn(mixed $v): string => is_scalar($v) ? (string) $v : '';
+        $pdo->createFunction('K_FT_BOOL', static fn(mixed $text, mixed $query): float => $fullText->matchesBoolean($string($text), $string($query)) ? 1.0 : 0.0, 2);
+        $pdo->createFunction(
+            'K_FT_SCORE',
+            static fn(mixed $text, mixed $query, mixed $statistics): float => $fullText->relevance($string($text), $string($query), is_string($statistics) ? $statistics : null),
+            3,
+        );
+        $pdo->createAggregate(
+            'K_FT_STATS',
+            static function (mixed $state, int $row, mixed $text, mixed $query) use ($fullText, $string): array {
+                /** @var array{rows: int, with: array<string, int>}|null $state */
+                return $fullText->collect($state, $string($text), $string($query));
+            },
+            static fn(mixed $state, int $rows): string => json_encode(is_array($state) ? $state : ['rows' => 0, 'with' => []], JSON_THROW_ON_ERROR),
+            2,
+        );
+
         $like = static function (mixed $pattern, mixed $subject, mixed $escape = null): ?int {
             if ($pattern === null || $subject === null) {
                 return null;
@@ -1278,52 +1297,62 @@ final class LegacyDatabaseBridge
     }
 
     /**
+     * MATCH (cols) AGAINST ('...' [IN BOOLEAN MODE]) becomes a call of the full-text functions registered
+     * on the connection (see FullTextSearch): boolean mode yields 1 or 0, natural language mode the relevance.
+     *
      * @param array<string, string> $literals
      */
     private function translateMatchAgainst(string $sql, array $literals): string
     {
         return (string) preg_replace_callback(
-            '/\bMATCH\s*\(\s*([^)]+?)\s*\)\s*AGAINST\s*\(\s*(\x00\d+\x00)(?:\s+IN\s+(?:BOOLEAN|NATURAL\s+LANGUAGE)\s+MODE)?(?:\s+WITH\s+QUERY\s+EXPANSION)?\s*\)/i',
-            function (array $m) use ($literals): string {
-                $rawCols = array_values(array_filter(array_map(trim(...), explode(',', $m[1])), static fn(string $c): bool => $c !== ''));
-                if ($rawCols === []) {
+            '/\bMATCH\s*\(\s*([^)]+?)\s*\)\s*AGAINST\s*\(\s*(\x00\d+\x00)(\s+IN\s+(?:BOOLEAN|NATURAL\s+LANGUAGE)\s+MODE)?(?:\s+WITH\s+QUERY\s+EXPANSION)?\s*\)/i',
+            function (array $m) use ($literals, $sql): string {
+                $columns = array_values(array_filter(array_map(trim(...), explode(',', $m[1])), static fn(string $c): bool => $c !== ''));
+                if ($columns === [] || !isset($literals[$m[2]])) {
                     return '0.0';
                 }
-
-                $rawQuery = $this->literalValue($literals[$m[2]] ?? "''");
-                $tokens = preg_split('/\s+/u', trim($rawQuery));
-                if ($tokens === false) {
-                    return '0.0';
-                }
-
-                $haystack = static fn(string $col): string => "K_LOWER(COALESCE({$col}, ''))";
-                $required = [];
-                $excluded = [];
-                foreach ($tokens as $tok) {
-                    $negated = str_starts_with($tok, '-');
-                    $term = trim($tok, '+-~<>()*"');
-                    if ($term === '') {
-                        continue;
-                    }
-                    $needle = str_replace("'", "''", mb_strtolower($term, 'UTF-8'));
-                    $colConds = [];
-                    foreach ($rawCols as $col) {
-                        $colConds[] = 'INSTR(' . $haystack($col) . ", '{$needle}') > 0";
-                    }
-                    if ($negated) {
-                        $excluded[] = 'NOT (' . implode(' OR ', $colConds) . ')';
-                    } else {
-                        $required[] = '(' . implode(' OR ', $colConds) . ')';
+                foreach ($columns as $column) {
+                    if (preg_match('/^[A-Za-z0-9_.]+$/', $column) !== 1) {
+                        return '0.0';
                     }
                 }
 
-                if ($required === []) {
-                    return '0.0';
+                $text = static fn(array $cols): string => implode(" || ' ' || ", array_map(static fn(string $c): string => "COALESCE({$c}, '')", $cols));
+
+                if (stripos($m[3] ?? '', 'BOOLEAN') !== false) {
+                    return 'K_FT_BOOL(' . $text($columns) . ', ' . $m[2] . ')';
                 }
 
-                return '(CASE WHEN (' . implode(' AND ', [...$required, ...$excluded]) . ') THEN 1.0 ELSE 0.0 END)';
+                // How rare each word is in the table as a whole goes into the relevance: gathered by an
+                // uncorrelated sub-select, which SQLite evaluates once per statement.
+                $table = $this->tableOfColumn($sql, $columns[0]);
+                $statistics = 'NULL';
+                if ($table !== null) {
+                    $bare = array_map(static fn(string $c): string => str_contains($c, '.') ? substr($c, (int) strrpos($c, '.') + 1) : $c, $columns);
+                    $statistics = '(SELECT K_FT_STATS(' . $text($bare) . ', ' . $m[2] . ') FROM ' . $table . ')';
+                }
+
+                return 'K_FT_SCORE(' . $text($columns) . ', ' . $m[2] . ', ' . $statistics . ')';
             },
             $sql,
         );
+    }
+
+    /**
+     * The table a column of the statement belongs to: the one aliased by the column's prefix
+     * ("cf.content" => "FROM couch_fulltext cf"), or the first table of the statement.
+     */
+    private function tableOfColumn(string $sql, string $column): ?string
+    {
+        if (!str_contains($column, '.')) {
+            return preg_match('/\bFROM\s+([A-Za-z0-9_]+)/i', $sql, $m) === 1 ? $m[1] : null;
+        }
+
+        $prefix = preg_quote(substr($column, 0, (int) strrpos($column, '.')), '/');
+        if (preg_match('/\b(?:FROM|JOIN)\s+([A-Za-z0-9_]+)\s+(?:AS\s+)?' . $prefix . '(?![A-Za-z0-9_])/i', $sql, $m) === 1) {
+            return $m[1];
+        }
+
+        return preg_match('/\b(?:FROM|JOIN)\s+(' . $prefix . ')(?![A-Za-z0-9_.])/i', $sql, $m) === 1 ? $m[1] : null;
     }
 }

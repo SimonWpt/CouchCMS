@@ -226,17 +226,40 @@ final class MigrationAndCliTest extends TestCase
         self::assertSame([['n' => 3]], $this->rows($targetConn->pdo(), 'SELECT COUNT(*) AS n FROM pages_index'));
     }
 
+    public function testSourcesFromVersion22OnAreMigratedDirectly(): void
+    {
+        // Upstream changed only the schema after 2.2 - nothing an upgrade with upstream would add to the data.
+        foreach (['2.2', '2.2.1', '2.3', '2.4'] as $n => $version) {
+            [$targetConn, , , $migrator] = $this->makeTarget($this->tempDir . '/target' . $n . '.sqlite');
+            $result = $migrator->migrateFromPdo($this->buildLegacySource($this->tempDir . '/source' . $n . '.sqlite', $version), force: true);
+
+            self::assertSame(4, $result['pages'], 'source at version ' . $version);
+            self::assertSame([['n' => 4]], $this->rows($targetConn->pdo(), 'SELECT COUNT(*) AS n FROM pages_index'));
+        }
+    }
+
     public function testMigrationRejectsOutdatedOrIncompleteSources(): void
     {
         [$targetConn, , , $migrator] = $this->makeTarget($this->tempDir . '/target.sqlite');
 
-        $old = $this->buildLegacySource($this->tempDir . '/old.sqlite', '2.3');
+        foreach (['2.1', '2.2RC1', '2.2.beta', '1.4.7'] as $n => $version) {
+            $old = $this->buildLegacySource($this->tempDir . '/old' . $n . '.sqlite', $version);
+            try {
+                $ignored = $migrator->migrateFromPdo($old);
+                self::fail('A source older than 2.2 must be refused: ' . $ignored['pages']);
+            } catch (RuntimeException $e) {
+                self::assertStringContainsString('version ' . $version, $e->getMessage());
+                self::assertStringContainsString('upstream CouchCMS 2.4', $e->getMessage());
+            }
+        }
+
+        $duplicate = $this->buildLegacySource($this->tempDir . '/duplicate.sqlite', '2.2.1');
+        $duplicate->exec("INSERT INTO couch_fields (id, template_id, name, label, k_type, search_type, k_order, deleted) VALUES (12, 1, 'price', 'Old price', 'text', 'text', 3, 1)");
         try {
-            $ignored = $migrator->migrateFromPdo($old);
-            self::fail('A source older than 2.4 must be refused: ' . $ignored['pages']);
+            $ignored = $migrator->migrateFromPdo($duplicate);
+            self::fail('Two fields of the same name in one template must be refused: ' . $ignored['pages']);
         } catch (RuntimeException $e) {
-            self::assertStringContainsString('version 2.3', $e->getMessage());
-            self::assertStringContainsString('upstream CouchCMS 2.4', $e->getMessage());
+            self::assertStringContainsString('"price" (template id 1, 2 times)', $e->getMessage());
         }
 
         $unknown = $this->buildLegacySource($this->tempDir . '/unknown.sqlite', null);
@@ -469,7 +492,7 @@ final class MigrationAndCliTest extends TestCase
         $forced = $this->runCli(['migrate:mysql-to-flatfile', $dsn, '--force', ...$storage]);
         self::assertSame(0, $forced['code'], $forced['out'] . $forced['err']);
 
-        $old = $this->buildLegacySource($this->tempDir . '/old.sqlite', '2.2.1');
+        $old = $this->buildLegacySource($this->tempDir . '/old.sqlite', '2.1');
         unset($old);
         $refused = $this->runCli(['migrate:mysql-to-flatfile', '--dsn=sqlite:' . $this->tempDir . '/old.sqlite', '--force', ...$storage]);
         self::assertSame(1, $refused['code']);

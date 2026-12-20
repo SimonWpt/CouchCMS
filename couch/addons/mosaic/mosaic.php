@@ -35,6 +35,7 @@
             if( !$name ) {die("ERROR: Tag \"".$node->name."\" needs a 'name' attribute");}
 
             // fetch saved schema from actual editable region
+            $orig_schema = array();
             if( isset($PAGE->_fields[$name]) && $PAGE->_fields[$name]->k_type=='__mosaic'){
                 $orig_schema = @$FUNCS->unserialize( $PAGE->_fields[$name]->schema );
             }

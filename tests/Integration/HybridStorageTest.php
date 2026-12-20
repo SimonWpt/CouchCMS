@@ -418,8 +418,14 @@ PHP);
             "SELECT page_id, ((MATCH(content) AGAINST ('+Schule' IN BOOLEAN MODE) * 1) + (MATCH(title) AGAINST ('+Schule' IN BOOLEAN MODE) * 1.25)) as score "
             . "FROM couch_fulltext WHERE ((MATCH(content) AGAINST ('+Schule' IN BOOLEAN MODE) * 1) + (MATCH(title) AGAINST ('+Schule' IN BOOLEAN MODE) * 1.25)) ORDER BY score DESC",
         );
-        self::assertCount(2, $searchRows);
-        self::assertEquals(101, $searchRows[0]['page_id']);
+        // whole words only, as in MySQL: "Realschule" is not a hit for "Schule"
+        self::assertCount(1, $searchRows);
+        self::assertEquals(102, $searchRows[0]['page_id']);
+
+        $prefixRows = $bridge->raw_select(
+            "SELECT page_id FROM couch_fulltext WHERE MATCH(title) AGAINST ('+real*' IN BOOLEAN MODE) OR MATCH(content) AGAINST ('+mitta*' IN BOOLEAN MODE) ORDER BY page_id",
+        );
+        self::assertSame([101, 102], array_map(static fn(array $r): int => is_numeric($r['page_id'] ?? null) ? (int) $r['page_id'] : 0, $prefixRows));
     }
 
     private function varExportString(string $value): string

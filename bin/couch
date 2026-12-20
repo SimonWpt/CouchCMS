@@ -305,8 +305,8 @@ $addStorageOptions($app->register('migrate:mysql-to-flatfile'))
     ->setHelp(<<<'HELP'
         Copies the couch_* tables of a MySQL/MariaDB site into the SQLite database and regenerates content/.
 
-          * The source must be at CouchCMS <info>2.4</info> (the last upstream release). Upgrade older sites with upstream
-            CouchCMS 2.4 first (install it over the old site and log in to the admin panel once).
+          * The source must be at CouchCMS <info>2.2</info> or later. Upgrade older sites with upstream CouchCMS 2.4
+            first (install it over the old site and log in to the admin panel once).
           * The DSN must select the connection charset: <info>mysql:host=db;dbname=couch;charset=utf8mb4</info>.
             When the DSN names no charset, ";charset=utf8mb4" is appended automatically.
           * Everything in the target (users, pages, generated content/) is <comment>replaced</comment>. A target that already

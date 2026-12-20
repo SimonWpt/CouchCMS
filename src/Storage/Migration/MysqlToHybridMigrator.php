@@ -27,10 +27,15 @@ use Throwable;
 final readonly class MysqlToHybridMigrator
 {
     /**
-     * Last upstream (MySQL) release. Its per-version data upgrades are not part of this code base, so an
-     * older database has to be upgraded with upstream CouchCMS first.
+     * Oldest upstream (MySQL) release that can be migrated directly. From 2.2 on upstream changed nothing
+     * but the schema (2.2.1: a wider column, 2.4: the sub-templates table and two indexes), all of which
+     * the SQLite schema already has. The data conversions of the releases before that are not part of
+     * this code base, so an older database has to be upgraded with upstream CouchCMS first.
      */
-    public const string MIN_SOURCE_VERSION = '2.4';
+    public const string MIN_SOURCE_VERSION = '2.2';
+
+    /** Last upstream release: what an older site has to be brought to before it can be migrated. */
+    public const string LAST_UPSTREAM_VERSION = '2.4';
 
     /**
      * Tables without which a source is not a usable CouchCMS database.
@@ -118,6 +123,7 @@ final readonly class MysqlToHybridMigrator
             }
         }
         $this->assertSourceVersion($source, $prefix);
+        $this->assertUniqueFieldNames($source, $prefix);
 
         // 2. Refuse to overwrite an installation that is in use.
         $this->sqliteBridge->installLegacySchema($targetPrefix);
@@ -522,7 +528,7 @@ final readonly class MysqlToHybridMigrator
             throw new RuntimeException(sprintf(
                 'The source database has no "k_couch_version" setting, so its schema version is unknown. '
                 . 'Upgrade the MySQL site with upstream CouchCMS %s first (log in to its admin panel once), then migrate.',
-                self::MIN_SOURCE_VERSION,
+                self::LAST_UPSTREAM_VERSION,
             ));
         }
 
@@ -533,9 +539,47 @@ final readonly class MysqlToHybridMigrator
                 . 'with upstream CouchCMS %s first (install it over the old site and log in to the admin panel once), then migrate.',
                 $version,
                 self::MIN_SOURCE_VERSION,
-                self::MIN_SOURCE_VERSION,
+                self::LAST_UPSTREAM_VERSION,
             ));
         }
+    }
+
+    /**
+     * Since 2.4 a template cannot have two fields of the same name (unique index); a database of an older
+     * release may still contain such a pair, which upstream's own upgrade would have stumbled over as well.
+     */
+    private function assertUniqueFieldNames(PDO $source, string $prefix): void
+    {
+        try {
+            $stmt = $source->query(
+                // backticks: understood by MySQL and by SQLite alike
+                'SELECT template_id, name, COUNT(*) AS n FROM `' . str_replace('`', '``', $prefix . 'couch_fields')
+                . '` GROUP BY template_id, name HAVING COUNT(*) > 1 ORDER BY template_id, name',
+            );
+            $rows = $stmt instanceof PDOStatement ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+        } catch (PDOException $e) {
+            throw new RuntimeException('Unable to check the fields of the source database: ' . $e->getMessage(), 0, $e);
+        }
+
+        if ($rows === []) {
+            return;
+        }
+
+        $names = [];
+        foreach ($rows as $row) {
+            $names[] = sprintf(
+                '"%s" (template id %s, %s times)',
+                is_scalar($row['name'] ?? null) ? (string) $row['name'] : '?',
+                is_scalar($row['template_id'] ?? null) ? (string) $row['template_id'] : '?',
+                is_scalar($row['n'] ?? null) ? (string) $row['n'] : '?',
+            );
+        }
+
+        throw new RuntimeException(
+            'The source database contains fields of the same name within one template, which is not allowed: '
+            . implode(', ', $names) . '. Remove the superfluous rows from the table "' . $prefix . 'couch_fields" '
+            . '(usually the ones marked as deleted), then migrate.',
+        );
     }
 
     private function countRows(PDO $pdo, string $table): int

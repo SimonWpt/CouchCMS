@@ -2957,7 +2957,7 @@ OUT;
             $safe_keywords = array();
             if( is_array($keywords) ){
                 foreach( array_slice($keywords, 0, 10) as $kw ){
-                    $kw = trim( (string)$kw );
+                    $kw = trim( (string)$kw, " \t\n\r\0\x0B*\"~<>" ); // without the operators of the boolean search ("word*")
                     if( $kw !== '' && strlen($kw) <= 100 ){
                         $safe_keywords[] = $kw;
                     }
