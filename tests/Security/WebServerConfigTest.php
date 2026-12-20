@@ -74,7 +74,7 @@ final class WebServerConfigTest extends TestCase
 
     public function testPrivateFoldersCarryTheirOwnDenyAll(): void
     {
-        // vendor/ is created by Composer and cannot ship one
+        // vendor/ is created by Composer and cannot ship one: see DirectoryGuardTest
         $folders = [...array_diff(self::PRIVATE_FOLDERS, ['vendor']), 'couch/cache', 'couch/snippets', 'couch/uploads/attachments', 'couch/uploads/file/secure'];
 
         foreach ($folders as $folder) {

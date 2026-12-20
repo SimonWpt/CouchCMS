@@ -138,6 +138,10 @@
             }
 
             if( $as_json && is_array($value) ){ $value = $FUNCS->json_encode( $value ); }
+
+            // Tag output is always text. An array used to be turned into the word 'Array' by PHP's implicit
+            // conversion (with an "Array to string conversion" warning) - keep the output, drop the warning.
+            if( is_array($value) ){ $value = 'Array'; }
             return $value;
         }
 
@@ -224,6 +228,7 @@
                 }
                 else{
                     if( $as_json && is_array($value) ){ $value = $FUNCS->json_encode( $value ); }
+                    if( is_array($value) ){ $value = 'Array'; } // see 'show'
                     return $value;
                 }
             }
@@ -8163,6 +8168,7 @@ MAP;
                     'op'         => 'count',
                     'masterpage' => '',
                     'field'      => '',
+                    'show_future_entries' => '0', /* as in cms:pages */
                 ),
                 $params)
             );
@@ -8174,7 +8180,10 @@ MAP;
             $viewerLevel = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
 
             $repo = new \CouchCMS\Storage\Sqlite\SqliteIndexRepository( $DB->connection() );
-            return (string)$repo->aggregate( (string)$op, $tplName, $field !== '' ? (string)$field : null, $viewerLevel );
+            // like cms:pages, leave out pages scheduled for a future date unless asked for
+            $published_before = ( $show_future_entries==1 ) ? null : $FUNCS->get_current_desktop_time();
+
+            return (string)$repo->aggregate( (string)$op, $tplName, $field !== '' ? (string)$field : null, $viewerLevel, $published_before );
         }
 
         function admin_is_menu_collapsed( $params, $node ){

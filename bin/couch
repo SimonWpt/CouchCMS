@@ -246,6 +246,11 @@ $addStorageOptions($app->register('install'))
 
         $ctx['bridge']->installLegacySchema($prefix);
 
+        // vendor/ cannot ship a .htaccess of its own (normally written by Composer, see bin/protect-vendor.php)
+        if (!\CouchCMS\Security\DirectoryGuard::denyWebAccess(dirname(__DIR__) . '/vendor')) {
+            $output->writeln('<comment>Could not write vendor/.htaccess: deny web access to vendor/ in the web server configuration.</comment>');
+        }
+
         $username = trim((string) $input->getOption('admin-user'));
         $email = trim((string) $input->getOption('admin-email'));
         if ($username === '' || $email === '') {

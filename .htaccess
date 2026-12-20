@@ -33,8 +33,9 @@
 # (e.g. "assets/vendor/").
 #
 # bin/, content/, deploy/, src/, storage/ and tests/ additionally carry a "deny all" .htaccess of
-# their own for servers without mod_rewrite. vendor/ is created by Composer and cannot carry one:
-# on such a server, deny access to it in the server configuration.
+# their own for servers without mod_rewrite. vendor/ gets the same file from Composer (script
+# bin/protect-vendor.php) and from the installers. If vendor/ was uploaded without it, run
+# "composer dump-autoload" or deny access to vendor/ in the server configuration.
 <IfModule mod_rewrite.c>
     RewriteEngine On
 

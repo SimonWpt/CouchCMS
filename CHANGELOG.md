@@ -18,6 +18,11 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
 - Removed `<cms:php>`; use `$FUNCS->register_tag()` in `couch/addons/kfunctions.php` instead
 - Uploads are stored as 0644/0755; the upload limit follows `php.ini`; root `.htaccess` and the Nginx
   example deny all internal directories; uploaded SVG/HTML is served sandboxed
+- `vendor/` gets a "deny all" `.htaccess` from Composer and from the installers
+- `cms:aggregate` leaves out pages scheduled for a future date (`show_future_entries='1'` includes them)
+- The automatically created default page of a template is part of `content/` and its index right away;
+  a default page with a restricted access level keeps that level after `bin/couch content:rebuild`
+- `cms:show` / `cms:get` on an array output the word `Array` without raising a PHP warning
 - Redirects to the login page no longer send the unparsed template as response body
 - Search and `LIKE` comparisons are case-insensitive for non-ASCII characters (e.g. umlauts)
 - `cms:date` with `%` format specifiers uses the `intl` extension; the legacy locale names

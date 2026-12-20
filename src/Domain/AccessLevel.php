@@ -50,27 +50,25 @@ enum AccessLevel: int
     }
 
     /**
-     * Effective level required to view a page, mirroring legacy KWebpage::get_access_level():
-     * a level set on the template or on the containing folder (whichever is higher) is inherited and
-     * replaces the page's own level; otherwise the page's own level applies (the master "page" of a
-     * clonable template has none).
+     * Effective level required to view a page, mirroring legacy KWebpage::get_access_level() for a
+     * page that is viewed or listed as such: a level set on the template or on the containing folder
+     * (whichever is higher) is inherited and replaces the page's own level; otherwise the page's own
+     * level applies.
+     *
+     * This holds for the default ("master") page of a clonable template as well. The legacy code only
+     * ignores its level while the page object stands in for the template's list view, which is not a
+     * record of the index - as a page it is listed by cms:pages under its own level like any other.
      */
     public static function effectiveRequirement(
         int $pageLevel,
         int $templateLevel,
         int $folderLevel = 0,
-        bool $clonable = true,
-        bool $isMaster = false,
     ): int {
         if ($templateLevel !== 0 || $folderLevel !== 0) {
             return max($templateLevel, $folderLevel);
         }
 
-        if (!$clonable || !$isMaster) {
-            return $pageLevel;
-        }
-
-        return 0;
+        return $pageLevel;
     }
 
     public function allows(int $requiredLevel): bool

@@ -492,6 +492,9 @@ final readonly class SqliteIndexRepository
 
     /**
      * Safe parameterized aggregation backing <cms:aggregate> without raw SQL.
+     *
+     * @param string|null $publishedBefore site-local 'Y-m-d H:i:s' timestamp; pages scheduled for this
+     *                                     moment or later are left out (null = include scheduled pages)
      */
     #[NoDiscard]
     public function aggregate(
@@ -499,6 +502,7 @@ final readonly class SqliteIndexRepository
         string $templateName,
         ?string $fieldName,
         int $viewerAccessLevel,
+        ?string $publishedBefore = null,
     ): float|int {
         $normalizedOp = strtolower(trim($op));
         $sqlFunc = match ($normalizedOp) {
@@ -518,6 +522,11 @@ final readonly class SqliteIndexRepository
             ':viewer_level_tpl' => $viewerAccessLevel,
         ];
         $guard = self::TEMPLATE_LEVEL_GUARD;
+        if ($publishedBefore !== null && $publishedBefore !== '') {
+            // publish_date holds the legacy 'Y-m-d H:i:s' site time, which sorts chronologically as text
+            $guard .= ' AND (p.publish_date IS NULL OR p.publish_date < :published_before)';
+            $params[':published_before'] = $publishedBefore;
+        }
 
         if ($sqlFunc === 'COUNT' && ($fieldName === null || $fieldName === '')) {
             $stmt = $pdo->prepare(<<<SQL

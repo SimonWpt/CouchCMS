@@ -520,6 +520,21 @@
                 }
             }
         } );
+        // The default page of a template is created by KWebpage itself while it loads (no 'page_saved'
+        // follows), so it has to be projected from here. Pages created through save() arrive with
+        // id -1 and are handled by 'page_saved' above.
+        $FUNCS->add_event_listener( 'page_inserted', static function( $page_id, $title, $is_clone, $page ) use ( $k_sync_bridge ){
+            if( !is_object($page) || !is_null($page->id ?? null) ){ return; }
+            try{
+                $pg = new KWebpage( $page->tpl_id, (int)$page_id );
+                if( !$pg->error ){
+                    $k_sync_bridge->onPageSaved( $pg );
+                }
+            }
+            catch( \Throwable $e ){
+                error_log( 'CouchCMS: content sync failed for new default page ' . (int)$page_id . ': ' . $e->getMessage() );
+            }
+        } );
         $FUNCS->add_event_listener( 'page_deleted', static function( $page ) use ( $k_sync_bridge ){
             if( is_object($page) ){
                 try{
