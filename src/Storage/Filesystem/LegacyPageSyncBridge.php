@@ -109,8 +109,6 @@ final readonly class LegacyPageSyncBridge
                 self::intProp($props, 'access_level'),
                 $tplLevel,
                 $folderLevel,
-                $clonable,
-                $isMaster,
             ),
             folderPath: $folderName,
             publishDate: $publishDate,

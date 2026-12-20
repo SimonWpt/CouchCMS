@@ -45,8 +45,9 @@ Protecting internal directories
 -------------------------------
 `storage/`, `content/`, `vendor/`, `src/`, `tests/`, `bin/` and `deploy/` (and metadata files such as
 `composer.json`) must not be reachable over HTTP.
-With Apache the bundled `.htaccess` files take care of this (`AllowOverride All` is required; without
-`mod_rewrite` and with the site in a sub-folder, `vendor/` has to be denied in the server configuration).
+With Apache the bundled `.htaccess` files take care of this (`AllowOverride All` is required). `vendor/`
+gets its own `.htaccess` from `composer install` and from the installer; if you upload `vendor/` by hand,
+check that `vendor/.htaccess` is part of the upload.
 With Nginx, include the rules from `deploy/nginx-couchcms.conf.example` in your server block.
 After installation, request `https://www.example.com/storage/database/couch.sqlite` once and make sure the answer is 403 or 404.
 

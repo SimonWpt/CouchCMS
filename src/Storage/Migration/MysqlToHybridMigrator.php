@@ -285,7 +285,7 @@ final readonly class MysqlToHybridMigrator
                 $pageRows = $pageStmt->fetchAll(PDO::FETCH_ASSOC);
 
                 // one transaction per batch: fast, without holding the write lock for the whole rebuild
-                $pageCount += $connection->transaction(function () use ($pageRows, $schema, $tplName, $tplLevel, $clonable, $folders, $fieldMapById, $textStmt, $numStmt, &$warnings, &$after): int {
+                $pageCount += $connection->transaction(function () use ($pageRows, $schema, $tplName, $tplLevel, $folders, $fieldMapById, $textStmt, $numStmt, &$warnings, &$after): int {
                     $saved = 0;
                     foreach ($pageRows as $pRow) {
                         if (!is_array($pRow)) {
@@ -302,7 +302,7 @@ final readonly class MysqlToHybridMigrator
 
                         try {
                             $this->syncService->savePage(
-                                $this->buildPageRecord($pRow, $pid, $tplName, $tplLevel, $clonable, $folders, $fields),
+                                $this->buildPageRecord($pRow, $pid, $tplName, $tplLevel, $folders, $fields),
                                 $schema,
                             );
                             ++$saved;
@@ -328,7 +328,7 @@ final readonly class MysqlToHybridMigrator
      * @param array<int, array{name: string, level: int}> $folders
      * @param array<string, mixed> $fields
      */
-    private function buildPageRecord(array $pRow, int $pid, string $tplName, int $tplLevel, bool $clonable, array $folders, array $fields): PageRecord
+    private function buildPageRecord(array $pRow, int $pid, string $tplName, int $tplLevel, array $folders, array $fields): PageRecord
     {
         $slug = is_string($pRow['page_name'] ?? null) && trim($pRow['page_name']) !== ''
             ? trim($pRow['page_name'])
@@ -350,8 +350,6 @@ final readonly class MysqlToHybridMigrator
                 self::intValue($pRow['access_level'] ?? null),
                 $tplLevel,
                 $folder['level'] ?? 0,
-                $clonable,
-                $isMaster,
             ),
             folderPath: $folder['name'] ?? null,
             publishDate: $publishDate,

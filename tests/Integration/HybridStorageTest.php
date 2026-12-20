@@ -321,10 +321,66 @@ PHP);
         self::assertFileExists($this->tempDir . '/content/shop.php/coffee-mug/fields/body.html');
         self::assertSame(29.95, $indexRepo->aggregate('sum', 'shop.php', 'price', AccessLevel::Anonymous->value));
 
+        // a page scheduled for later is only counted once its publish date has passed
+        $anon = AccessLevel::Anonymous->value;
+        self::assertSame(0, $indexRepo->aggregate('count', 'shop.php', null, $anon, '2026-12-04 11:59:59'));
+        self::assertSame(0, $indexRepo->aggregate('count', 'shop.php', null, $anon, '2026-12-04 12:00:00'));
+        self::assertSame(1, $indexRepo->aggregate('count', 'shop.php', null, $anon, '2026-12-04 12:00:01'));
+        self::assertSame(0.0, $indexRepo->aggregate('sum', 'shop.php', 'price', $anon, '2026-12-04 11:59:59'));
+        self::assertSame(29.95, $indexRepo->aggregate('sum', 'shop.php', 'price', $anon, '2026-12-04 12:00:01'));
+        self::assertSame(1, $indexRepo->aggregate('count', 'shop.php', null, $anon, null));
+
         $bridge->onPageDeleted($legacyPage);
 
         self::assertFileDoesNotExist($this->tempDir . '/content/shop.php/coffee-mug/page.json');
         self::assertSame(0, $indexRepo->aggregate('count', 'shop.php', null, AccessLevel::Anonymous->value));
+    }
+
+    public function testRestrictedDefaultPageOfClonableTemplateStaysRestricted(): void
+    {
+        $conn = new SqliteConnection($this->sqlitePath);
+        new SqliteSchema($conn)->migrate();
+        $indexRepo = new SqliteIndexRepository($conn);
+        $bridge = new LegacyPageSyncBridge(new ContentSyncService(new ContentFileStore($this->tempDir . '/content'), $indexRepo));
+
+        // The default page of a clonable template is listed like any other page, so the level set
+        // on it has to survive the projection - whether the legacy object flags it as master or not.
+        foreach ([1 => 61, 0 => 62] as $isMaster => $id) {
+            $page = new class ($id, $isMaster) {
+                public int $parent_id = 0;
+
+                public string $tpl_name = 'members.php';
+
+                public string $tpl_title = 'Members';
+
+                public bool $tpl_is_clonable = true;
+
+                public int $tpl_access_level = 0;
+
+                public string $page_name;
+
+                public string $page_title = 'Default page';
+
+                public int $status = 1;
+
+                public int $access_level = 7;
+
+                public string $publish_date = '2026-01-01 00:00:00';
+
+                /** @var list<object> */
+                public array $fields = [];
+
+                public function __construct(public int $id, public int $is_master)
+                {
+                    $this->page_name = 'default-page-' . $id;
+                }
+            };
+            $bridge->onPageSaved($page);
+        }
+
+        self::assertSame(0, $indexRepo->aggregate('count', 'members.php', null, AccessLevel::Anonymous->value));
+        self::assertSame(0, $indexRepo->aggregate('count', 'members.php', null, AccessLevel::AuthenticatedSpecial->value));
+        self::assertSame(2, $indexRepo->aggregate('count', 'members.php', null, AccessLevel::Admin->value));
     }
 
     public function testLegacyBridgeStripsMysqlRowLockingClauses(): void

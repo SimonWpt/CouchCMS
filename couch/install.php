@@ -25,6 +25,11 @@
             $prefix = defined('K_DB_TABLES_PREFIX') ? (string)K_DB_TABLES_PREFIX : '';
             $DB->installLegacySchema( $prefix );
 
+            // vendor/ cannot ship a .htaccess of its own (normally written by Composer, see bin/protect-vendor.php)
+            if( !\CouchCMS\Security\DirectoryGuard::denyWebAccess( dirname(__DIR__) . '/vendor' ) ){
+                error_log( 'CouchCMS: could not write vendor/.htaccess - deny web access to vendor/ in the web server configuration' );
+            }
+
             $existingUsers = $DB->raw_select_rows( "SELECT COUNT(*) FROM " . K_TBL_USERS );
             if( isset($existingUsers[0][0]) && (int)$existingUsers[0][0] > 0 ){
                 $CTX->set( 'k_install_error', 'CouchCMS is already installed in this SQLite database.' );

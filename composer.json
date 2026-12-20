@@ -44,6 +44,7 @@
         "optimize-autoloader": true
     },
     "scripts": {
+        "post-autoload-dump": "@php bin/protect-vendor.php",
         "test": "phpunit --testdox",
         "phpstan": "phpstan analyse --memory-limit=1G",
         "cs:check": "php-cs-fixer fix --dry-run --diff",

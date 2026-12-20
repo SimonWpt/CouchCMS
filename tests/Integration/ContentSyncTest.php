@@ -333,7 +333,7 @@ final class ContentSyncTest extends TestCase
         self::assertSame(7, AccessLevel::effectiveRequirement(0, 7, 4));
         self::assertSame(4, AccessLevel::effectiveRequirement(0, 0, 4));
         self::assertSame(2, AccessLevel::effectiveRequirement(2, 0, 0));
-        self::assertSame(0, AccessLevel::effectiveRequirement(2, 0, 0, clonable: true, isMaster: true));
+        self::assertSame(7, AccessLevel::effectiveRequirement(2, 7, 0), 'an inherited level replaces the own one');
 
         // a template level raised later protects pages that were not saved again
         $this->sync->saveSchema(new TemplateSchema(name: 'blog.php', clonable: true, accessLevel: AccessLevel::SuperAdmin));
