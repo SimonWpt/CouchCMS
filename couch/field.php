@@ -247,11 +247,14 @@
                 $sep = '';
                 $str_val = '';
                 foreach( $post_val as $v ){
-                    $str_val .= $sep . $v;
+                    $str_val .= $sep . ( is_scalar($v) ? $v : '' );
                     $sep = $separator;
                 }
                 $post_val = $str_val;
             }
+
+            // A core field holds one value. An array or object here is a tampered request (name[]=..).
+            if( !is_null($post_val) && !is_scalar($post_val) ) $post_val = '';
 
             // v1.4 - added sanity check for checkbox, radio and dropdown types
             // to allow only submitted values that are a subset of the available options

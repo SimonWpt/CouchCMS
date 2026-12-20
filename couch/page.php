@@ -718,8 +718,17 @@
                         if( !count($rs) ) return $FUNCS->raise_error( "Failed to insert record in K_TBL_PAGES" );
                     }
                     else{
-                        //not a super-admin.
-                        return $FUNCS->raise_error( "Page not found" );
+                        // Not a super-admin, and the default page is gone: it was deleted and no super-admin has
+                        // opened the template since. A list view shows none of its data, so the oldest page
+                        // of the template stands in for it for this request. Nothing is written.
+                        if( $this->tpl_is_clonable ){
+                            $rs = $DB->select( K_TBL_PAGES, array('*'), "template_id='" . $DB->sanitize( $this->tpl_id ). "' ORDER BY id ASC LIMIT 1" );
+                        }
+                        if( !count($rs) ){
+                            return $FUNCS->raise_error( "Page not found" );
+                        }
+                        $rs[0] = (array)$rs[0];
+                        $rs[0]['is_master'] = '1';
                     }
                 }
                 $rec = (array)$rs[0];

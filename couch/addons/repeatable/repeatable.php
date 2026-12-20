@@ -539,6 +539,7 @@
             // rearrange posted rows
             //$data = is_array( $post_val ) ? $FUNCS->sanitize_deep( $post_val ) : array();
             $data = is_array( $post_val ) ? $post_val : array(); // Individual fields sanitize according to trust_mode.
+            $set_explictly = 0;
             // No limit on the number of rows unless 'max_rows' has explicitly been set to a positive number.
             $max_rows = ( isset($this->max_rows) && (int)$this->max_rows > 0 ) ? (int)$this->max_rows : 0;
             if( count($data) ){
@@ -591,6 +592,10 @@
                     $c->err_msg = '';
                     $c->k_inactive = 0;
 
+                    // a cell that was not posted (no checkbox ticked, a tampered row) is empty
+                    if( !is_array($data[$row]) ) $data[$row] = array();
+                    if( !isset($data[$row][$c->name]) ) $data[$row][$c->name] = '';
+
                     // pass posted data to each cell
                     if( $set_explictly && $c->k_type== 'checkbox' ){
                         // supplied static checkbox values are supposed to be comma-separated -
@@ -598,7 +603,7 @@
                         $separator = ( $c->k_separator ) ? $c->k_separator : '|';
                         $sep2 = '';
                         $str_val = '';
-                        $arr_tmp = explode(',', $data[$row][$c->name]);
+                        $arr_tmp = explode(',', is_scalar($data[$row][$c->name]) ? (string)$data[$row][$c->name] : '');
                         foreach( $arr_tmp as $v ){
                             $str_val .= $sep2 . trim( $v );
                             $sep2 = $separator;

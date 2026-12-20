@@ -427,6 +427,7 @@
         var $consolidated_count=0; //includes all pages in child folders too
 
         var $fields = array(); // for admin form
+        var $_assoc_page = null; // the page holding the custom fields (extended folders)
 
         function __construct( $row, $template_name, &$root ){
             global $FUNCS, $Config;
@@ -593,10 +594,11 @@
                     'module' => 'folders',
                 );
 
+                $dummy = new KError(); // the fields expect a page by reference
                 if( $k=='pid' ){
                     $field_info['validator'] = 'KFolder::validate_parent';
                     $field_info['required'] = '0';
-                    $this->fields[] = new KFolderIDField( $field_info, new KError()/*dummy*/, $this->fields );
+                    $this->fields[] = new KFolderIDField( $field_info, $dummy, $this->fields );
                 }
                 else{
                     switch( $k ){
@@ -629,7 +631,7 @@
                             break;
                     }
 
-                    $this->fields[] = new KField( $field_info, new KError()/*dummy*/, $this->fields );
+                    $this->fields[] = new KField( $field_info, $dummy, $this->fields );
                 }
             }
 

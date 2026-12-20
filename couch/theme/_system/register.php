@@ -1646,7 +1646,8 @@
             }
             elseif( $mode == 'create' ){
                 // create a folder object
-                $folder = new KFolder( array('id'=>null, 'name'=>'', 'pid'=>'-1', 'template_id'=>$PAGE->tpl_id), $PAGE->tpl_name, new KError()/*dummy*/ );
+                $dummy = new KError();
+                $folder = new KFolder( array('id'=>null, 'name'=>'', 'pid'=>'-1', 'template_id'=>$PAGE->tpl_id), $PAGE->tpl_name, $dummy );
             }
             else{ // edit or delete
                 if( $id ){

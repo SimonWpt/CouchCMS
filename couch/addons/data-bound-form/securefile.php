@@ -280,7 +280,7 @@
 
             $processed = 1;
             // process the new file being attached
-            if( $this->data['file_id'] ){
+            if( !empty($this->data['file_id']) ){
                 // verify that a record exists and is indeed 'orphan' before accepting
                 $rs = $DB->select( K_TBL_ATTACHMENTS, array('attach_id'), "attach_id='" . $DB->sanitize( $this->data['file_id'] ). "' AND is_orphan='1'" );
                 if( count($rs) ){
@@ -294,7 +294,7 @@
             }
 
             // process the old file being replaced
-            if( $this->orig_data['file_id'] && $processed ){
+            if( !empty($this->orig_data['file_id']) && $processed ){
                 // 'orphan' the existing record
                 $DB->update( K_TBL_ATTACHMENTS, array('is_orphan'=>'1'), "attach_id='" . $DB->sanitize( $this->orig_data['file_id'] ). "'" );
             }
@@ -357,6 +357,8 @@
                 }
                 return $FUNCS->raise_error( $err_msg );
             }
+
+            $process_image = 0;
 
             // sanitize file name
             $file_name = $file['name'];

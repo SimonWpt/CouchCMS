@@ -317,7 +317,7 @@
         static function resolve_folder( $route, $act ){
             global $FUNCS, $PAGE, $CTX, $OBJ;
 
-            $folder_id = $route->resolved_values['fid'];
+            $folder_id = $route->resolved_values['fid'] ?? null; // not set when a folder is created
 
             if( $act == 'edit' ){
                 $folder = &$PAGE->folders->find_by_id( $folder_id );
@@ -328,7 +328,8 @@
             }
             else{
                 // create a folder object
-                $folder = new KFolder( array('id'=>null, 'name'=>'', 'pid'=>'-1', 'template_id'=>$PAGE->tpl_id), $PAGE->tpl_name, new KError()/*dummy*/ );
+                $dummy = new KError();
+                $folder = new KFolder( array('id'=>null, 'name'=>'', 'pid'=>'-1', 'template_id'=>$PAGE->tpl_id), $PAGE->tpl_name, $dummy );
             }
 
             $folder->populate_fields();

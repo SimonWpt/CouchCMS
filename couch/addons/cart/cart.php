@@ -740,9 +740,9 @@
             if( !$cancel_url ){ $cancel_url = $return_url; }
             if( $empty_cart!=0 ) $empty_cart=1;
 
-            // get to work
+            // get to work (nothing to pay for in an empty cart: the page is shown instead of sending the visitor to PayPal)
             $items = $this->items;
-            if( is_array($items) ){
+            if( is_array($items) && count($items) ){
 
                 // general info
                 if( $this->get_config('paypal_use_sandbox') ){

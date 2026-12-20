@@ -61,6 +61,9 @@ upgraded in place. Work on a copy of the site and keep the MySQL database until 
      `hr`, `fontsize`, `fontfamily`, `unlink` and `source` have no counterpart; `maxheight` has no effect.
    * **Captcha**: the image looks different (four characters as before). Custom code that read
      `$_SESSION['securimage_code_value...']` has to use `CouchCMS\Security\Captcha::check()`.
+   * **Extended comments**: a comment form has to contain an input for every custom field a visitor may
+     fill in (posted values without an input are ignored), and markup in such a text field is removed.
+     Fields set by the template itself (parameters of `cms:process_comment`) work as before.
    * **Gallery bulk upload**: accepts JPEG, PNG, GIF and WebP (no BMP) up to the upload limit of `php.ini`;
      file names keep their case.
    * **File browser**: KCFinder is gone; the built-in media browser uses the same `couch/uploads/` folders.

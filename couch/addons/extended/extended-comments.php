@@ -131,7 +131,7 @@
         //    This will save you the hassle of rendering the fields.
         // 3. Specify a fields value directly as cms:process_comment tag's parameter.
         //
-        static function insert_custom_comment_fields( $comment_id, $arr_insert, &$approved, $params, $node ){
+        static function insert_custom_comment_fields( $comment_id, $arr_insert, &$approved, $params, $node, &$err_msg='' ){
             global $FUNCS, $DB, $CTX;
 
             require_once( K_COUCH_DIR.'comment.php' );
@@ -170,10 +170,18 @@
                 $fields[$pname]=$param['rhs'];
             }
 
+            // A visitor fills in the fields the form shows, nothing else: a posted value is taken only
+            // if the form has an input of that name, and it is treated like any other front-end input
+            // (no markup in text, sanitized markup in richtext).
+            global $PAGE;
+            $form_name = (string)$CTX->get( 'k_cur_form' );
+            $form_fields = ( $form_name!=='' && isset($PAGE->forms[$form_name]) && is_array($PAGE->forms[$form_name]) ) ? $PAGE->forms[$form_name] : array();
+
             for( $x=0; $x<count($pg->fields); $x++ ){
                 $f = &$pg->fields[$x];
 
-                if( !$f->system && isset($_POST[$f->name]) ){
+                if( !$f->system && isset($_POST[$f->name]) && array_key_exists($f->name, $form_fields) ){
+                    $f->trust_mode = 0;
                     $f->store_posted_changes( $_POST[$f->name] );
                 }
 
@@ -217,7 +225,9 @@
                     unset( $f );
                 }
 
-                return $str_err;
+                // the comment is not kept when its custom fields are invalid
+                $err_msg = strlen( $str_err ) ? $str_err : 'Invalid input';
+                return $err_msg;
             }
 
         }
