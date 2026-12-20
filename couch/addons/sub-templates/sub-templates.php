@@ -258,7 +258,7 @@
                 $listener_config_form_view = function($tag_name, &$params, &$node, &$html) use($subtpl_id, $encoded_data, &$arr_update){
                     global $FUNCS, $DB, $CTX;
 
-                    $data = @unserialize( base64_decode($encoded_data) );
+                    $data = @unserialize( (string)base64_decode((string)$encoded_data), array('allowed_classes'=>array('KNode')) );
                     if( !is_array($data) ){
                         $data = array( 'config_list'=>'', 'config_form'=>'' );
                     }
@@ -504,7 +504,7 @@
             if( count($rs) ){
                 $data = $rs[0]['file_meta'];
                 if( $decode ){
-                    $data = @unserialize( base64_decode($data) );
+                    $data = @unserialize( (string)base64_decode((string)$data), array('allowed_classes'=>array('KNode')) );
                 }
             }
 

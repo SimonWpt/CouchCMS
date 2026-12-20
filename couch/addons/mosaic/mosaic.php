@@ -312,7 +312,7 @@
             // is any specified through cms:config_list_view?
             if( !isset($cache[$tpl_id]) ){
                 if( isset($FUNCS->cached_templates[$tpl_id]) ){
-                    $arr_config = @unserialize( base64_decode($FUNCS->cached_templates[$tpl_id]['config_list']) );
+                    $arr_config = @unserialize( (string)base64_decode((string)$FUNCS->cached_templates[$tpl_id]['config_list']), array('allowed_classes'=>array('KNode')) );
                     if( is_array($arr_config) ){
                         $content = $arr_config['arr_fields']['k_content']['content'];
                     }

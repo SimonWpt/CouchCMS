@@ -49,6 +49,20 @@ upgraded in place. Work on a copy of the site and keep the MySQL database until 
    * **Search**: `cms:search` selects and ranks pages like MySQL did (whole words of four characters or
      more, `word*` for the beginning of a word, accents and case ignored). The one difference: MySQL's list
      of English stop words is not applied, so words like "also" or "will" can be found.
+   * **HTML attributes** in visitor input and in regions saved from the admin panel are reduced to a list
+     of harmless ones (`href`, `src`, `alt`, `title`, `class`, `id`, `style` with text formatting, table and
+     list attributes ...). Event handlers, `data-*` attributes other than those of the editor, and `style`
+     properties such as `position` are dropped when a page is saved. A region that has to hold arbitrary
+     markup is a `textarea` with `no_xss_check='1'`, as before.
+   * **Query string**: a parameter read with `cms:gpc` (or `$_GET` in custom PHP) holds every tag as text
+     (`&lt;b&gt;`). A template that deliberately passed markup in a link has to pass plain text instead.
+   * **`type='nicedit'`** regions are edited with the richtext editor. Their content is kept as it is until a
+     region is edited and saved; markup Quill does not know (`<font>`, `<hr>`) is dropped then. The buttons
+     `hr`, `fontsize`, `fontfamily`, `unlink` and `source` have no counterpart; `maxheight` has no effect.
+   * **Captcha**: the image looks different (four characters as before). Custom code that read
+     `$_SESSION['securimage_code_value...']` has to use `CouchCMS\Security\Captcha::check()`.
+   * **Gallery bulk upload**: accepts JPEG, PNG, GIF and WebP (no BMP) up to the upload limit of `php.ini`;
+     file names keep their case.
    * **File browser**: KCFinder is gone; the built-in media browser uses the same `couch/uploads/` folders.
    * **Addons** that send their own SQL keep working as long as they use the `$DB` object; the most
      common MySQL constructs are translated. Direct `mysql_*`/`mysqli_*` calls must be rewritten.

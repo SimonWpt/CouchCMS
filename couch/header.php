@@ -356,7 +356,9 @@
     unset( $t );
 
     $__GET = $_GET; // save a pristine copy of $_GET before sanitizing the values
-    $_GET = $FUNCS->sanitize_deep( $_GET );
+    // No markup comes in through a link: every tag in the query string is turned into text, so that a crafted
+    // link cannot place formatting, links or images of its author's choice in a page that shows a parameter.
+    $_GET = $FUNCS->sanitize_deep( $_GET, 'none' );
 
     $sqlitePath = defined('K_SQLITE_PATH') ? (string)K_SQLITE_PATH : (dirname(K_COUCH_DIR) . '/storage/database/couch.sqlite');
     $DB = new \CouchCMS\Storage\Sqlite\LegacyDatabaseBridge( $sqlitePath );

@@ -18,7 +18,7 @@
             $this->parent_title = $parent_title;
             $rs = $DB->select( K_TBL_TEMPLATES, array('config_form'), "id='" . $DB->sanitize( $PAGE->tpl_id ). "'" );
             if( count($rs) ){
-                $this->arr_config = @unserialize( base64_decode($rs[0]['config_form']) );
+                $this->arr_config = @unserialize( (string)base64_decode((string)$rs[0]['config_form']), array('allowed_classes'=>array('KNode')) );
             }
 
             return KBaseAdmin::form_action();

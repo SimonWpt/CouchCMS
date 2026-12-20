@@ -23,6 +23,10 @@ Installation
 
    `K_SITE_URL` should always be set explicitly on a production site. Password-reset and invitation
    e-mails are only sent when it is, because their links must not depend on the request's `Host` header.
+   Without it the URL is derived from the server name, and Apache takes that name from the request's
+   `Host` header unless `UseCanonicalName On` is set: on a server that answers for any host name, links
+   in a page then follow whatever host the visitor sent. If the URL cannot be fixed, list the valid host
+   names in `K_ALLOWED_HOSTS`.
    `K_SQLITE_PATH` and `K_CONTENT_DIR` point to `storage/database/couch.sqlite` and `content/` by default.
 
 3. Make `storage/`, `content/`, `couch/uploads/` and `couch/cache/` writable for the web server user.

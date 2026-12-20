@@ -111,7 +111,7 @@
             if( is_null($this->orig_data) ) $this->orig_data = $this->data;
             if( $this->trust_mode==0 ){
                 // if value submitted from front-end form, input is untrusted and so only a limited subset of HTML tags will be allowed
-                $allowed_tags = '<a><br><strong><b><em><i><u><blockquote><pre><code><ul><ol><li><del>';
+                $allowed_tags = '<a><br><p><strong><b><em><i><u><s><sub><sup><blockquote><pre><code><ul><ol><li><del>';
                 $this->data = trim( $FUNCS->cleanXSS(strip_tags($post_val, $allowed_tags), 1) );
             }
             else{
@@ -125,93 +125,48 @@
             return ( strlen($data) ) ? false : true;
         }
 
+        // The region is edited with the richtext editor (Quill). NicEdit itself, a script of 2010, is gone;
+        // its buttons are mapped to the corresponding ones of the richtext toolbar.
         function _render( $input_name, $input_id, $extra1='', $dynamic_insertion=0 ){
-            global $FUNCS, $CTX;
+            $map = array(
+                'bold'=>'bold', 'italic'=>'italic', 'underline'=>'underline', 'strikethrough'=>'strike',
+                'subscript'=>'subscript', 'superscript'=>'superscript',
+                'forecolor'=>'textcolor', 'bgcolor'=>'bgcolor', 'fontformat'=>'format',
+                'ol'=>'numberedlist', 'ul'=>'bulletedlist', 'outdent'=>'outdent', 'indent'=>'indent',
+                'left'=>'justifyleft', 'center'=>'justifycenter', 'right'=>'justifyright', 'justify'=>'justifyblock',
+                'link'=>'link', 'image'=>'image',
+                'removeformat'=>'removeformat',
+                // no counterpart: 'unlink' (the link button removes a link, too), 'hr', 'fontsize', 'fontfamily', 'xhtml'
+            );
+            $groups = array(
+                array( 'format' ),
+                array( 'bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'textcolor', 'bgcolor' ),
+                array( 'numberedlist', 'bulletedlist', 'outdent', 'indent' ),
+                array( 'justifyleft', 'justifycenter', 'justifyright', 'justifyblock' ),
+                array( 'link', 'image' ),
+                array( 'removeformat' ),
+            );
 
-            /*
-            // calc paths to assets. Current script assumed to be somewhere within or below site's root (i.e. Couch's parent folder).
-            $path = str_replace( '\\', '/', dirname(realpath(__FILE__)).'/' );
-            if( (strpos($path, K_SITE_DIR)===0) && ($path != K_SITE_DIR) ){
-               $subdomain = substr( $path, strlen(K_SITE_DIR) );
+            // $this->buttons holds the list the way NicEdit took it: ['bold','italic',...]
+            $wanted = array();
+            if( preg_match_all("/'([a-zA-Z]+)'/", (string)$this->buttons, $matches) ){
+                foreach( $matches[1] as $btn ){
+                    $btn = strtolower( $btn );
+                    if( isset($map[$btn]) ) $wanted[$map[$btn]] = 1;
+                }
             }
-            if( !defined('NICEDIT_URL') ) define( 'NICEDIT_URL', K_SITE_URL . $subdomain );
-            $FUNCS->load_js( NICEDIT_URL . 'nicedit.js?kver=' . time() );
-            */
-            if( !defined('NICEDIT_URL') ){
-                define( 'NICEDIT_URL', K_ADMIN_URL . 'addons/nicedit/' );
-                $FUNCS->load_js( NICEDIT_URL . 'nicedit.js' );
-                $FUNCS->load_css( NICEDIT_URL . 'nicedit.css' );
-            }
-            $html = '';
-            $rtl = '';
-            $style = ( $this->height ) ? 'height:'.$this->height.'px; ' : '';
-            $style .= ( $this->width ) ? 'width:'.$this->width.'px; ' : 'width:100%; ';
-            $html .= '<div class="nicEdit-wrapper" style="'.( $this->width ? 'width:'.$this->width.'px;' : 'width:100%;').'"><textarea id="' . $input_id . '" name="'. $input_name .'" '.$rtl.' rows="12" cols="79" style="'.$style.'" '.$extra1.'>'. htmlspecialchars( (string)$this->get_data(), ENT_QUOTES, K_CHARSET ) .'</textarea></div>';
 
-            if( $this->maxheight && $this->height && ($this->maxheight < $this->height) ){
-                $this->maxheight = $this->height;
+            $toolbar = array();
+            foreach( $groups as $group ){
+                $buttons = array_values( array_filter($group, function($btn) use($wanted){ return isset($wanted[$btn]); }) );
+                if( count($buttons) ) $toolbar[] = implode( ',', $buttons );
             }
 
-            if( !$dynamic_insertion ){
-                ob_start();
-                ?>
-                $(function(){
-                    var ed = new nicEditor({iconsPath : '<?php echo K_SYSTEM_THEME_URL; ?>assets/', buttonList : <?php echo $this->buttons; ?><?php if($this->maxheight){echo ', maxHeight : '.$this->maxheight;}?>}).panelInstance('<?php echo $input_id; ?>');
+            $this->toolbar = 'custom';
+            $this->k_separator = '|';
+            $this->custom_toolbar = implode( '|', $toolbar ); // empty: the editor's minimal default
 
-                    $('#btn_submit').bind("my_submit", function(event){
-                        var el = nicEditors.findEditor('<?php echo $input_id ?>');
-                        if (el) el.saveContent();
-                    });
-
-                    <?php if( $dynamic_insertion===false ){ /* not dynamically inserted but is within repeatable regions */ ?>
-                    try{
-                        var parentRow = $('#<?php echo $input_id ?>').closest('tr');
-                        if(parentRow.length){
-                            parentRow.bind('row_delete', function(event){
-                                ed.removeInstance('<?php echo $input_id ?>');
-                            });
-                        }
-                    }
-                    catch(e){}
-                    <?php } ?>
-                });
-                <?php
-                $js = ob_get_contents();
-                ob_end_clean();
-                $FUNCS->add_js( $js );
-            }
-            else{
-                // Being dynamically inserted (e.g. through 'repeatable' tag).
-                // Simply outputting script will not work.
-                // Have to use a workaround (http://24ways.org/2005/have-your-dom-and-script-it-too).
-                // Additionally, we are adding an id - the logic is that the id gets duplicated into 'idx' for the 'template' row code.
-                // This 'idx' will not be present in the cloned rows. We use this property to avoid executing JavaScript in template row.
-                ob_start();
-                ?>
-                <img src="<?php echo K_SYSTEM_THEME_URL; ?>assets/blank.gif" alt="" id="<?php echo $input_id ?>_dummyimg" onload="
-                    el=$('#<?php echo $input_id ?>_dummyimg');
-                    if(!el.attr('idx')){
-                    var ed = new nicEditor({iconsPath : '<?php echo K_SYSTEM_THEME_URL; ?>assets/', buttonList : <?php echo $this->buttons; ?><?php if($this->maxheight){echo ', maxHeight : '.$this->maxheight;}?>}).panelInstance('<?php echo $input_id; ?>');
-
-                    $('#btn_submit').bind('my_submit', function(event){
-                        var el = nicEditors.findEditor('<?php echo $input_id ?>');
-                        if (el) el.saveContent();
-                    });
-
-                    var parentRow = el.closest('tr');
-                    if(parentRow.length){
-                        parentRow.bind('row_delete', function(event){
-                            ed.removeInstance('<?php echo $input_id ?>');
-                        });
-                    }
-                    el.css('display', 'none');
-                    }
-                " />
-                <?php
-                $html .= ob_get_contents();
-                ob_end_clean();
-            }
-            return $html;
+            return KField::_render_richtext( $this, $input_name, $input_id, $extra1, $dynamic_insertion );
         }
     }
 

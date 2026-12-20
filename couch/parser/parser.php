@@ -999,7 +999,8 @@
                 $cache_value = $hot_cache[$cache_key];
             }
             else{
-                $cache_value = @unserialize( base64_decode($FUNCS->get_setting($cache_key)) );
+                // the cached DOM is made of KNode objects only
+                $cache_value = @unserialize( (string)base64_decode((string)$FUNCS->get_setting($cache_key)), array('allowed_classes'=>array('KNode')) );
             }
 
             if( (!is_array($cache_value)) || ($last_mod > $cache_value['last_mod']) ){

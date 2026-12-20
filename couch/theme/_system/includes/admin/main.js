@@ -1160,18 +1160,6 @@ COUCH.updateRichTextContent = function() {
     if ( COUCH.syncQuill ) {
         COUCH.syncQuill();
     }
-
-    if ( window.nicEditors ) {
-        var i = nicEditors.editors.length - 1;
-
-        do {
-            try {
-                nicEditors.editors[ i ].nicInstances[ 0 ].saveContent();
-            } catch ( e ) {}
-
-            i--;
-        } while ( i > -1 );
-    }
 };
 
 
