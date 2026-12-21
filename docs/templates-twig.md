@@ -231,7 +231,12 @@ change of a template's definition.
 
 Text in which Twig would read `{{`, `{%` or `{#` as its own is wrapped in `{% verbatim %}`. Inside the
 function of a conditional field, conditions stay Couch's tag (`cms_if`), because the admin panel builds
-its JavaScript from them.
+its JavaScript from them. A function whose conditions hold a tag (`<cms:not …>`, `<cms:arr_val_exists …>`)
+stays legacy code as a whole, for the same reason. In a file that begins with `<cms:extends>` the blocks
+that follow it move into `{% cms_extends %}`.
+
+The legacy notation drops the white space at the ends of a parameter that is not a constant. Where that
+can matter - a value put together from tags, a text field, a captured part - the converter writes `|trim`.
 
 ### What the report says
 
@@ -242,18 +247,20 @@ Every line of the report names the file, the line and one of these:
   fields and what else Couch marks as HTML are put out as they are anyway, and ids, counts, dates,
   names and links cannot hold a character that escaping would change. Remove `|raw` wherever the value
   is plain text: that is the point of escaping. With `--no-raw` the converter adds none and the report
-  names the values that are escaped now.
+  names the values that are escaped now; inside a longer expression they get `|e`.
 - **scope** - a variable is set inside a tag like `pages`, `repeat` or `capture` without `'global'`,
   and the template can tell the difference: it reads the variable behind that tag, or the variable has
-  a value from outside as well. In the legacy notation such a value was gone behind the tag; in Twig
-  it stays. Usually that is what the author wanted all along. `{{ cms_set(name='value') }}` is the old
+  a value from outside as well, or a loop inside another loop reads it before it is set. In the legacy
+  notation such a value was gone behind the tag; in Twig it stays. Usually that is what the author wanted all along. `{{ cms_set(name='value') }}` is the old
   behaviour.
 - **renamed** - a variable with a hyphen got an underscore (`list-title` → `list_title`). This is done
   only if every place that names the variable is in a file converted in the same run, and is a place
   the converter rewrites. Otherwise the name stays and is written `var('list-title')` /
-  `set_var('list-title', …)`.
-- **embed** - an embedded file that stays a legacy file: it has no Twig version, its name is put
-  together at run time, or `<cms:embed>` is used with content.
+  `set_var('list-title', …)`. The same goes for variables the templates do not set themselves
+  (`frm_your-name`, a variable of an addon), and for names used in the code of addons. A later run
+  keeps the names of an earlier one.
+- **embed** - an embedded file that stays a legacy file: it has no Twig version, it shares the name of
+  that version with another file (`part.html` and `part.inc`), its name is put together at run time, or `<cms:embed>` is used with content.
 - **kept** - something that has no Twig form where it stands and is kept as legacy code,
   `{{ cms_embed(code='…') }}`: a tag the site does not know (a Twig file with an unknown tag does not
   run at all, a legacy file fails only when it gets there), or a loop inside the condition of `while`.
@@ -270,7 +277,8 @@ about. Where the legacy parser dropped the line break behind a tag and nothing e
 output and what follows, the converter writes `{{ … -}}`, which removes exactly that line break.
 
 `--exact` keeps the output the same byte for byte. Use it where white space is content: mail bodies,
-CSV, JSON, `<pre>`, `<textarea>`. The converter then writes `{{ … }}{##}` where a line break has to go
+CSV, JSON, `<pre>`, `<textarea>`. (The content of `send_mail` without `html='1'`, `nl2br`, `capture` and
+the like is always kept exact.) The converter then writes `{{ … }}{##}` where a line break has to go
 and the indentation behind it has to stay. The report recommends `--exact` for files that hold no HTML
 or hold `<pre>` / `<textarea>`. Line breaks are written the Unix way; Twig reads every kind as that.
 
@@ -278,6 +286,8 @@ or hold `<pre>` / `<textarea>`. Line breaks are written the Unix way; Twig reads
 
 - Variables: a value set inside a tag stays set behind it (the **scope** lines of the report).
 - Escaping: only where `|raw` is removed afterwards, or with `--no-raw`.
+- Arrays in conditions: the legacy notation counted every array as empty text, in Twig an array with
+  entries is true. The report names variables that the templates fill with an array and test this way.
 - Nothing else is meant to. The converter is tested by converting every legacy template of the
   equivalence corpus and a small site, and comparing the pages. Do the same after a run: look at the
   pages, and keep the report.

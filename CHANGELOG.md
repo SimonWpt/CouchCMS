@@ -87,7 +87,12 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
   * `bin/couch template:convert` writes legacy templates in Twig: a snippet gets a `.twig` file next to
     it, a page file becomes the line that renders its Twig file (PHP code in front of the template, such
     as a `header()` call, stays; the original goes to `storage/template-backup/`), and a report names
-    what to look at
+    what to look at. What cannot be written in Twig with the same result stays legacy code or is named in
+    the report
+- `embed()` in a Twig file takes parameters of any name; a parameter called `file` ended the page with an
+  error
+- Richtext fields of extended folders and extended comments are marked as HTML: Twig files put them out as
+  they are
 - Conditional fields work again: the function of a field (`not_active`) was no longer read back after
   the restriction of `unserialize()`, which ended the edit form of the admin panel with an error
 - Fixed PHP warnings in `cms:dump` with an array in scope, in `cms:get_field` / `cms:get_global` for a

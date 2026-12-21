@@ -894,15 +894,24 @@ $app->register('template:convert')
         if (is_resource($proc)) {
             fclose($pipes[0]);
             $out = (string) stream_get_contents($pipes[1]);
-            stream_get_contents($pipes[2]);
+            $errors = trim((string) stream_get_contents($pipes[2]));
             fclose($pipes[1]);
             fclose($pipes[2]);
             proc_close($proc);
             $result = json_decode($out, true);
             $result = is_array($result) ? $result : ['started' => false, 'output' => trim(strip_tags($out))];
+            if (($result['started'] ?? false) !== true && $errors !== '') {
+                $result['output'] = trim((is_string($result['output'] ?? null) ? $result['output'] : '') . "\n" . $errors);
+            }
         }
         if ($result === null || ($result['started'] ?? false) !== true) {
             $err->writeln('<error>The site could not be started.</error> ' . (is_array($result) && is_string($result['output'] ?? null) ? $result['output'] : ''));
+
+            return 2;
+        }
+        if (is_string($result['error'] ?? null)) {
+            $err->writeln('<error>The conversion was broken off:</error>');
+            $err->writeln($result['error'], OutputInterface::OUTPUT_RAW);
 
             return 2;
         }

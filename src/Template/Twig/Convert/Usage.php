@@ -11,6 +11,8 @@ final class Usage
 
     private const array MARKUP_TYPES = ['richtext', 'nicedit'];
 
+    private const array TEXT_TYPES = ['text', 'textarea', 'richtext', 'nicedit'];
+
     /** Tags whose named parameters become variables. */
     private const array PASSING_TAGS = ['set', 'embed', 'call', 'func', 'put'];
 
@@ -25,6 +27,15 @@ final class Usage
 
     /** @var array<string, true> Names the templates set themselves: with <cms:set>, as a parameter they pass on, as a result */
     public array $assigned = [];
+
+    /** @var array<string, true> Names that <cms:set> sets */
+    public array $set = [];
+
+    /** @var array<string, true> Names that <cms:set> fills with an array */
+    public array $arrays = [];
+
+    /** @var array<string, true> Names that get a text with white space at its ends, as far as the templates show it */
+    private array $spaced = [];
 
     /**
      * @param list<Tag|Text> $nodes
@@ -56,6 +67,24 @@ final class Usage
         return $out;
     }
 
+    /**
+     * Variables that hold text which may begin or end with white space: what an editor typed into a text
+     * field, a captured part of a template, a constant written that way.
+     *
+     * @return list<string>
+     */
+    public function spaced(): array
+    {
+        $out = $this->spaced;
+        foreach ($this->fields as $name => $types) {
+            if (array_diff(array_keys($types), self::TEXT_TYPES) === []) {
+                $out[$name] = true;
+            }
+        }
+
+        return array_map(strval(...), array_keys($out));
+    }
+
     private function tag(Tag $tag): void
     {
         $condition = in_array($tag->name, self::CONDITION_TAGS, true);
@@ -75,6 +104,31 @@ final class Usage
                 } elseif (in_array($param->name, self::RESULT_PARAMETERS, true) && $param->kind === Param::LITERAL) {
                     $this->assigned[trim($param->value)] = true;
                 }
+            }
+        }
+        $first = $tag->params[0] ?? null;
+        if ($tag->name === 'set' && $first !== null && $first->name !== null) {
+            $this->set[$first->name] = true;
+            $dot = strpos($first->name, '.');
+            if ($dot !== false) {
+                $this->arrays[substr($first->name, 0, $dot)] = true;
+            } elseif ($tag->param('is_json') !== null) {
+                $this->arrays[$first->name] = true;
+            }
+        }
+        if (in_array($tag->name, self::PASSING_TAGS, true)) {
+            foreach ($tag->params as $param) {
+                if ($param->name !== null && $param->kind === Param::LITERAL && trim($param->value) !== $param->value) {
+                    $this->spaced[$param->name] = true;
+                }
+            }
+        }
+        $into = $tag->param('into');
+        if ($into !== null && $into->kind === Param::LITERAL) {
+            if ($tag->param('is_json') !== null) {
+                $this->arrays[trim($into->value)] = true;
+            } elseif ($tag->name === 'capture') {
+                $this->spaced[trim($into->value)] = true;
             }
         }
         if ($tag->name === 'editable') {

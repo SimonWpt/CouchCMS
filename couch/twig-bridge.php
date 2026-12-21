@@ -356,12 +356,15 @@
         /*
          * {{ embed('fe/head.twig') }} or {{ embed('fe/old.html') }}: a .twig file is rendered by Twig, anything
          * else is a legacy snippet. Either way it shares the variables of the embedding template. Named
-         * arguments are set as variables first, as cms:embed does.
+         * arguments are set as variables first, as cms:embed does. (Twig matches the names of arguments with
+         * the names of these parameters: they are written so that no variable of a template can hit them.)
          */
-        static function embed( $context, $file, array $vars = array() ){
+        static function embed( $k_twig_context, $k_twig_file, array $k_twig_vars = array() ){
             global $CTX;
 
-            $file = (string)$file;
+            $context = $k_twig_context;
+            $vars = $k_twig_vars;
+            $file = (string)$k_twig_file;
             if( substr($file, -5)==='.twig' ){
                 foreach( $vars as $k=>$v ){
                     if( is_string($k) ) $CTX->set( $k, ( $v instanceof \Stringable ) ? (string)$v : $v );

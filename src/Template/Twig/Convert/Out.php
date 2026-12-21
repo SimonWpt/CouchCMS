@@ -32,6 +32,7 @@ final class Out
 
     public function block(string $code): void
     {
+        $this->code = self::closed($this->code);
         $this->code .= $code;
         $this->last = self::BLOCK;
     }
@@ -39,6 +40,7 @@ final class Out
     /** @param string $code An output: it ends with " }}" */
     public function printed(string $code): void
     {
+        $this->code = self::closed($this->code);
         $this->code .= $code;
         $this->last = self::PRINTED;
     }
@@ -57,7 +59,7 @@ final class Out
                 }
                 // (otherwise the line break stays in the page, next to white space that is there anyway)
             } elseif ($this->last !== self::BLOCK) {
-                $this->code .= '{##}';
+                $this->code = self::closed($this->code) . '{##}';
             }
             $this->code .= "\n";
         } elseif ($this->last === self::BLOCK && $rest !== '' && $rest[0] === "\n") {
@@ -67,30 +69,38 @@ final class Out
             $rest = substr($rest, 1);
         }
         if ($rest !== '') {
-            $this->code .= self::protect($rest);
+            $this->code = (strpbrk($rest[0], '{%#') !== false ? self::closed($this->code) : $this->code) . self::protect($rest);
             $this->last = self::TEXT;
         }
     }
 
+    /** The code of the stretch, ready to be followed by a tag of Twig. */
     public function code(): string
     {
-        return $this->code;
+        return self::closed($this->code);
+    }
+
+    /** Code whose text ends in a brace: together with the `{{` or `{%` that follows it, Twig would read something else. */
+    private static function closed(string $code): string
+    {
+        return str_ends_with($code, '{') ? substr($code, 0, -1) . "{{ '{' }}" : $code;
     }
 
     /** Text in which Twig would read `{{`, `{%` or `{#` as its own. */
     public static function protect(string $text): string
     {
-        if (preg_match('/\{[{%#]/', $text, $m, PREG_OFFSET_CAPTURE) !== 1) {
+        if (preg_match_all('/\{[{%#]/', $text, $starts, PREG_OFFSET_CAPTURE) < 1) {
             return $text;
         }
         if (stripos($text, 'endverbatim') !== false) {
             return (string) preg_replace('/\{([{%#])/', "{{ '{\$1' }}", $text);
         }
-        $from = $m[0][1];
-        $to = $from + 2;
-        if (preg_match_all('/[}%#]\}/', $text, $ends, PREG_OFFSET_CAPTURE, $to) > 0) {
+        $from = $starts[0][0][1];
+        // up to the last mark, be it an opening or a closing one (a tag may stand between the two)
+        $to = $starts[0][count($starts[0]) - 1][1] + 2;
+        if (preg_match_all('/[}%#]\}/', $text, $ends, PREG_OFFSET_CAPTURE, $from + 2) > 0) {
             $last = end($ends[0]);
-            $to = $last !== false ? $last[1] + 2 : $to;
+            $to = $last !== false ? max($to, $last[1] + 2) : $to;
         }
 
         return substr($text, 0, $from) . '{% verbatim %}' . substr($text, $from, $to - $from) . '{% endverbatim %}' . substr($text, $to);

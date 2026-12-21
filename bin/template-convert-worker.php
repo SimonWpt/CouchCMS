@@ -22,6 +22,7 @@ define('K_COUCH_DIR', str_replace('\\', '/', dirname(__DIR__)) . '/couch/');
 
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_SERVER['REQUEST_URI'] = '/';
+$_GET['nc'] = '1'; // (the page cache must not answer in place of the site)
 $_SERVER['SERVER_NAME'] = 'localhost';
 $_SERVER['HTTP_HOST'] = 'localhost';
 $_SERVER['SERVER_PORT'] = '80';
@@ -70,6 +71,7 @@ foreach (is_array($k_convert_options['paths'] ?? null) ? $k_convert_options['pat
 }
 
 $k_convert_env = KTwig::env();
+$k_convert_loader = $k_convert_env->getLoader();
 $k_convert_converter = new \CouchCMS\Template\Twig\Convert\Converter(
     $k_convert_site,
     $k_convert_snippets,
@@ -79,23 +81,31 @@ $k_convert_converter = new \CouchCMS\Template\Twig\Convert\Converter(
         static fn(string $name): bool => (bool) KTwig::is_tag($name),
         array_values(array_filter(array_keys($FUNCS->twig_functions), is_string(...))),
     ),
-    static function (string $code, string $name) use ($k_convert_env): ?string {
+    static function (string $code, string $name) use ($k_convert_env, $k_convert_loader): ?string {
         try {
-            $k_convert_env->parse($k_convert_env->tokenize(new \Twig\Source($code, $name)));
+            // (some mistakes, such as a parameter given twice, show only when the code is generated)
+            $k_convert_env->setLoader(new \Twig\Loader\ChainLoader([new \Twig\Loader\ArrayLoader([$name => $code]), $k_convert_loader]));
+            $k_convert_env->compileSource(new \Twig\Source($code, $name));
 
             return null;
         } catch (\Twig\Error\Error $e) {
             return 'line ' . max(0, $e->getTemplateLine()) . ': ' . $e->getRawMessage();
+        } finally {
+            $k_convert_env->setLoader($k_convert_loader);
         }
     },
 );
-$k_convert_report = $k_convert_converter->run(
-    $k_convert_paths,
-    ($k_convert_options['write'] ?? false) === true,
-    ($k_convert_options['exact'] ?? false) === true,
-    ($k_convert_options['raw'] ?? true) !== false,
-    ($k_convert_options['force'] ?? false) === true,
-);
+try {
+    $k_convert_report = $k_convert_converter->run(
+        $k_convert_paths,
+        ($k_convert_options['write'] ?? false) === true,
+        ($k_convert_options['exact'] ?? false) === true,
+        ($k_convert_options['raw'] ?? true) !== false,
+        ($k_convert_options['force'] ?? false) === true,
+    );
+} catch (\Throwable $e) {
+    $k_convert_report = ['error' => $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')'];
+}
 
 while (ob_get_level() > 0) {
     ob_end_clean();

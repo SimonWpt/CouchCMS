@@ -72,19 +72,19 @@
             else{
                 $rs = $DB->select( K_TBL_TEMPLATES, array('*'), "name='" . $DB->sanitize( $tpl_name ). "'" );
                 if( !count($rs) ){
-                    return;
+                    return '';
                 }
                 $FUNCS->cached_templates[$rs[0]['id']] = $rs[0];
                 $FUNCS->cached_templates[$rs[0]['name']] = $rs[0];
                 $rec = (array)$rs[0];
             }
             $custom_params = $rec['custom_params'];
-            if( strlen($custom_params) ){
+            if( strlen((string)$custom_params) ){
                 $custom_params = $FUNCS->unserialize($custom_params);
             }
             if( !is_array($custom_params) ) $custom_params=array();
 
-            return $custom_params['folder_masterpage'];
+            return $custom_params['folder_masterpage'] ?? ''; // (templates that do not set it)
         }
 
         static function add_custom_folder_fields( &$fields, &$folder ){
@@ -216,12 +216,15 @@
                 $pg = new KWebpage( $tpl_id, $page_id );
                 if( !$pg->error ){
                     // set all custom fields in context
+                    $markup = array();
                     foreach( $pg->fields as $f ){
                         if( $f->system || $f->deleted ) continue;
                         $vars[$f->name] = $f->get_data( 1 );
+                        if( $f->k_type=='richtext' || $f->k_type=='nicedit' ) $markup[] = $f->name;
                     }
 
                     $CTX->set_all( $vars );
+                    foreach( $markup as $name ){ $CTX->mark_markup( $name ); } // (Twig templates put these out as they are)
                 }
             }
 

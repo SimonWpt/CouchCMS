@@ -36,9 +36,21 @@ final class Printer
     /**
      * Tags whose content does not end up as markup in which runs of white space read as one blank: a line
      * break in it becomes <br />, or stands in a JSON or JavaScript string, an attribute or a variable.
-     * Their content is always written to give the same bytes.
+     * Their content is always written to give the same bytes. (A mail with html='1' is markup again.)
      */
-    private const array EXACT_CONTENT = ['nl2br', 'escape_json', 'addslashes', 'html_encode', 'capture'];
+    private const array EXACT_CONTENT = ['nl2br', 'escape_json', 'addslashes', 'html_encode', 'capture', 'send_mail', 'alt_body'];
+
+    /** The tags of SCOPES that run their content once. */
+    private const array RUN_ONCE = [
+        'test', 'hide', 'link', 'form', 'paypal_processor', 'capture', 'do_shortcodes', 'config_list_view', 'config_form_view',
+        'exif', 'send_mail', 'get_custom_field', 'get_field',
+    ];
+
+    /** Tags that never put out white space in front of or behind what they return. */
+    private const array TIDY_TAGS = [
+        'add', 'sub', 'mul', 'div', 'mod', 'not', 'is', 'exists', 'empty', 'not_empty', 'arr_val_exists', 'arr_count', 'strlen',
+        'link', 'admin_link', 'number_format', 'random_name', 'urlencode', 'get_route_link', 'route_link',
+    ];
 
     /** Tags that take the name of a variable, not its value, as their first parameter. */
     private const array NAME_TAGS = ['incr', 'decr'];
@@ -70,6 +82,24 @@ final class Printer
 
     private int $globals = 0;
 
+    /** The line of the tag that is being written. */
+    private int $line = 0;
+
+    /** How deep inside the branches of conditions, counted from the enclosing tag with a scope */
+    private int $branches = 0;
+
+    /** @var list<array<string, true>> One entry per frame: what is certainly set at this point */
+    private array $certain = [];
+
+    /** @var list<array<string, true>> One entry per frame: what was read before it was certainly set */
+    private array $early = [];
+
+    /** @var array<string, string>|null Variables that become part of the output being written, with their code; null outside of one */
+    private ?array $printed = null;
+
+    /** @var array<string, true> */
+    private array $arraysNoted = [];
+
     /**
      * @param string $temp Start of the names for captured parameters; different for every file, so that
      *                     a file embedded in between cannot overwrite them
@@ -89,7 +119,7 @@ final class Printer
      */
     public function print(array $nodes): string
     {
-        $code = $this->body($nodes, $this->exact, Out::START);
+        $code = $this->extending($nodes) ?? $this->body($nodes, $this->exact, Out::START);
         if ($this->globals > 0) {
             $this->notes[] = new Note(Note::INFO, 0, sprintf(
                 "The scope 'global' was removed from %d <cms:set>: in Twig a value is valid to the end of the request anyway.",
@@ -104,6 +134,39 @@ final class Printer
     public function notes(): array
     {
         return $this->notes;
+    }
+
+    /**
+     * A file that begins with <cms:extends>: Couch hands the tag the <cms:block>s that follow it anywhere in
+     * the file and drops the rest (KFuncs::_handle_extends).
+     *
+     * @param list<Tag|Text> $nodes
+     */
+    private function extending(array $nodes): ?string
+    {
+        $extends = ($nodes[0] ?? null) instanceof Text ? $nodes[1] ?? null : $nodes[0] ?? null;
+        if (!$extends instanceof Tag || $extends->name !== 'extends' || !$this->dialect->isTag('extends')) {
+            return null;
+        }
+        $hoists = new Hoists();
+        $arguments = $this->arguments($extends, $hoists, true) ?? '';
+        $code = '';
+        $dropped = null;
+        foreach ($nodes as $node) {
+            if ($node instanceof Tag && $node->name === 'block') {
+                $out = new Out($this->exact);
+                $this->statement($node, $out, $this->exact);
+                $code .= $out->code() . "\n";
+            } elseif ($node !== $extends && ($node instanceof Tag || trim($node->text) !== '')) {
+                $dropped ??= $node instanceof Tag ? $node->line : 1;
+            }
+        }
+        if ($dropped !== null) {
+            $this->notes[] = new Note(Note::INFO, $dropped, 'What stands outside of the <cms:block>s in a file with <cms:extends> is never shown and was left out.');
+        }
+        $name = $this->dialect->block('extends');
+
+        return $hoists->code . '{% ' . $name . ' ' . $arguments . " %}\n" . $code . '{% end' . $name . " %}\n";
     }
 
     // ------------------------------------------------------------------ statements
@@ -127,11 +190,19 @@ final class Printer
 
     private function statement(Tag $tag, Out $out, bool $exact): void
     {
+        $this->line = $tag->line;
+        if ($tag->name === 'extends' && $this->dialect->isTag('extends')) {
+            $this->notes[] = new Note(Note::INFO, $tag->line, '<cms:extends> works only as the first tag of a file. It had no effect here and was left out.');
+            $out->block('{# cms:extends had no effect here #}');
+
+            return;
+        }
         // <cms:show "text <cms:tag /> text" />: the same as its parts standing in the template
         $only = $tag->params[0] ?? null;
         if ($tag->name === 'show' && !$tag->hasContent() && count($tag->params) === 1 && $only !== null
-            && $only->name === null && $only->kind === Param::SPECIAL && count($only->parts) > 1 && $this->dialect->isTag('show')) {
-            foreach ($only->parts as $part) {
+            && $only->name === null && $only->kind === Param::SPECIAL && $this->dialect->isTag('show')
+            && (count($parts = self::trimmedParts($only->parts)) > 1 || (($parts[0] ?? null) instanceof Tag && $parts[0]->name === 'show'))) {
+            foreach ($parts as $part) {
                 if ($part instanceof Text) {
                     $out->text($part);
                 } else {
@@ -175,6 +246,9 @@ final class Printer
         if ($tag->name === 'php') {
             $this->notes[] = new Note(Note::INFO, $tag->line, '<cms:php> is not available in this fork, in either notation.');
         }
+        if ($tag->name === 'func' && $tag->param('_into') !== null && !$this->readable($tag->children)) {
+            throw new NoTwigForm('is the function of a conditional field, and the admin panel cannot turn one of its conditions into JavaScript if it is written in Twig');
+        }
         $hoists = new Hoists();
         $condition = in_array($tag->name, self::CONDITION_TAGS, true);
         $arguments = $condition ? $this->condition($tag->params, null) : $this->arguments($tag, $hoists, $tag->hasContent());
@@ -192,8 +266,39 @@ final class Printer
         ];
     }
 
+    /**
+     * Whether the bridge can hand the conditions of a function on as Couch's own (see ConditionTranslator):
+     * comparisons of variables with constants or variables, no tags in them.
+     *
+     * @param list<Tag|Text> $nodes
+     */
+    private function readable(array $nodes): bool
+    {
+        $isName = fn(?string $name): bool => $name === null || Dialect::isName($this->site->rename($name) ?? $name);
+        foreach ($nodes as $node) {
+            if (!$node instanceof Tag || $node->name === 'alt_js') {
+                continue;
+            }
+            if (in_array($node->name, self::CONDITION_TAGS, true)) {
+                foreach ($node->params as $param) {
+                    if ($param->kind === Param::SPECIAL || !$isName($param->name) || ($param->kind === Param::VARIABLE && !$isName($param->value))) {
+                        return false;
+                    }
+                }
+            }
+            if (!$this->readable($node->children)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function inside(Tag $tag, bool $exact): string
     {
+        $html = $tag->name === 'send_mail' ? $tag->param('html') : null;
+        $exact = $exact || (in_array($tag->name, self::EXACT_CONTENT, true) && ($html === null || trim($html->value) !== '1'));
+        $branches = $this->branches;
         $stores = $tag->name === 'func' && $tag->param('_into') !== null;
         $scoped = in_array($tag->name, self::SCOPES, true);
         if ($stores) {
@@ -202,19 +307,63 @@ final class Printer
         if ($scoped) {
             $this->frames[] = [];
             $this->open[] = [++$this->opened, $tag->name];
+            $this->certain[] = [];
+            $this->early[] = [];
+            $this->branches = 0;
+        } elseif ($tag->name === 'if') {
+            ++$this->branches;
         }
         try {
-            return $this->body($tag->children, $exact || in_array($tag->name, self::EXACT_CONTENT, true));
+            return $this->body($tag->children, $exact);
         } finally {
+            $this->branches = $branches;
             if ($scoped) {
                 array_pop($this->open);
+                array_pop($this->certain);
+                $early = array_pop($this->early) ?? [];
+                $loop = $this->enclosingLoop();
                 foreach (array_pop($this->frames) ?? [] as $name => $line) {
+                    $name = (string) $name;
                     $this->outlived[$name] = [$line, $tag->name];
+                    if ($loop !== null && isset($early[$name])) {
+                        $this->notes[] = new Note(Note::SCOPE, $line, sprintf(
+                            '"%s" is set inside <cms:%s>, which runs again and again inside <cms:%s>. In the legacy notation the value was gone each time; in Twig the next run begins with the value of the one before.',
+                            $name,
+                            $tag->name,
+                            $loop,
+                        ));
+                    }
                 }
             }
             if ($stores) {
                 --$this->stored;
             }
+        }
+    }
+
+    private function enclosingLoop(): ?string
+    {
+        foreach (array_reverse($this->open) as [, $name]) {
+            if (!in_array($name, self::RUN_ONCE, true)) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The nodes of one branch of a condition: what is set in it is not certain to be set behind it.
+     *
+     * @param list<Tag|Text> $nodes
+     */
+    private function branch(array $nodes, bool $exact): string
+    {
+        ++$this->branches;
+        try {
+            return $this->body($nodes, $exact);
+        } finally {
+            --$this->branches;
         }
     }
 
@@ -238,17 +387,17 @@ final class Printer
     private function chain(array $sections, int $from, bool $exact): string
     {
         $hoists = new Hoists();
-        $code = '{% if ' . $this->condition($sections[$from][0]->params, $hoists) . ' %}' . $this->body($sections[$from][1], $exact);
+        $code = '{% if ' . $this->condition($sections[$from][0]->params, $hoists) . ' %}' . $this->branch($sections[$from][1], $exact);
         for ($i = $from + 1, $n = count($sections); $i < $n; ++$i) {
             [$head, $nodes] = $sections[$i];
             if ($head->name === 'else') {
-                $code .= '{% else %}' . $this->body($nodes, $exact);
+                $code .= '{% else %}' . $this->branch($nodes, $exact);
 
                 continue;
             }
             $state = $this->state();
             try {
-                $code .= '{% elseif ' . $this->condition($head->params, null) . ' %}' . $this->body($nodes, $exact);
+                $code .= '{% elseif ' . $this->condition($head->params, null) . ' %}' . $this->branch($nodes, $exact);
             } catch (NoTwigForm) {
                 // its condition needs something captured first: that must not happen before it is its turn
                 $this->restore($state);
@@ -302,9 +451,19 @@ final class Printer
             return $this->generic($tag, $exact);
         }
         $hoists = new Hoists();
-        $value = $this->value($param, $hoists);
+        $before = $this->printed;
+        $this->printed = [];
+        try {
+            $value = $this->value($param, $hoists);
+            if ($exact && $value->kind === Expr::VARIABLE) {
+                $value = new Expr(self::trimmed($value)->code, Expr::VARIABLE, $value->variable);
+            }
+            $code = $this->output($value, $tag->line);
+        } finally {
+            $this->printed = $before;
+        }
 
-        return [$hoists->code . '{{ ' . $this->output($value, $tag->line) . ' }}', Out::PRINTED];
+        return [$hoists->code . '{{ ' . $code . ' }}', Out::PRINTED];
     }
 
     /** A value as it stands between `{{` and `}}`: the legacy notation never escapes. */
@@ -314,6 +473,13 @@ final class Printer
             return $value->code;
         }
         if ($value->kind !== Expr::VARIABLE) {
+            // (the variables in it are escaped one by one where that was asked for: the rest is the author's own HTML)
+            foreach ($this->printed ?? [] as $name => $code) {
+                $this->notes[] = new Note(Note::RAW, $line, $this->raw
+                    ? sprintf('"%s" is part of an expression that got |raw: the legacy notation does not escape. Write %s|e in it if the value is plain text.', $name, $code)
+                    : sprintf('"%s" is escaped now inside an expression: if it holds HTML that is meant to be shown as such, take the |e behind it away.', $name));
+            }
+
             return '(' . $value->code . ')|raw';
         }
         if ($this->site->isMarkup($value->variable) || $this->site->isPlain($value->variable)) {
@@ -350,17 +516,21 @@ final class Printer
         }
 
         $capture = null;
+        $trim = false;
         $value = "''";
         if ($first->kind === Param::SPECIAL) {
+            // (a parameter is handed to its tag without the white space at its ends)
+            $parts = self::trimmedParts($first->parts);
             $state = $this->state();
             try {
-                $value = $this->joined($first->parts, null)->code;
+                $value = self::trimmed($this->joined($parts, null))->code;
             } catch (NoTwigForm) {
                 $this->restore($state);
-                $capture = $this->body($first->parts, true);
+                $capture = $this->body($parts, true);
+                $trim = $parts[0] instanceof Tag || $parts[count($parts) - 1] instanceof Tag;
             }
         } else {
-            $value = $first->kind === Param::LITERAL ? Dialect::string($first->value) : $this->variable($first->value)->code;
+            $value = $first->kind === Param::LITERAL ? Dialect::string($first->value) : self::trimmed($this->variable($first->value))->code;
         }
 
         $this->assigned($first->name, $scope, $tag->line);
@@ -372,13 +542,14 @@ final class Printer
         }
 
         if (Dialect::isName($name)) {
-            return [$capture !== null ? '{% set ' . $name . ' %}' . $capture . '{% endset %}' : '{% set ' . $name . ' = ' . $value . ' %}', Out::BLOCK];
+            return [$capture !== null ? '{% set ' . $name . ' %}' . $capture . '{% endset %}' . ($trim ? '{% set ' . $name . ' = ' . $name . '|trim %}' : '') : '{% set ' . $name . ' = ' . $value . ' %}', Out::BLOCK];
         }
         // a name that Twig cannot write (a.b, my-var)
         $code = '';
         if ($capture !== null) {
             $value = $this->temp . ++$this->temps;
             $code = '{% set ' . $value . ' %}' . $capture . '{% endset %}';
+            $value .= $trim ? '|trim' : '';
         }
 
         return [$code . '{% do set_var(' . Dialect::string($name) . ', ' . $value . ') %}', Out::BLOCK];
@@ -416,13 +587,18 @@ final class Printer
 
                 return null;
             }
-            $arguments[] = $param->name . '=' . ($param->kind === Param::LITERAL ? Dialect::string($param->value) : $this->value($param, $hoists)->operand());
+            $arguments[] = $param->name . '=' . ($param->kind === Param::LITERAL ? Dialect::string($param->value) : self::trimmed($this->value($param, $hoists))->operand());
         }
 
         if ($first->kind === Param::LITERAL) {
             $twin = $this->site->twin($first->value);
             if ($twin === null) {
-                $this->notes[] = new Note(Note::EMBED, $tag->line, sprintf('"%s" has no Twig version: it is embedded as the legacy file it is.', $first->value));
+                $this->notes[] = new Note(Note::EMBED, $tag->line, sprintf(
+                    $this->site->isShared($first->value)
+                        ? '"%s" and another legacy file share the name of their Twig version, and it is open which one that was made from: the legacy file is embedded.'
+                        : '"%s" has no Twig version: it is embedded as the legacy file it is.',
+                    $first->value,
+                ));
             }
             $file = Dialect::string($twin ?? $first->value);
         } else {
@@ -493,7 +669,7 @@ final class Printer
     private function value(Param $param, ?Hoists $hoists): Expr
     {
         return match ($param->kind) {
-            Param::LITERAL => new Expr(Dialect::string($param->value), Expr::CONSTANT),
+            Param::LITERAL => Expr::constant($param->value),
             Param::VARIABLE => $this->variable($param->value),
             Param::SPECIAL => $this->joined($param->parts, $hoists),
             default => throw new NoTwigForm('has a parameter without a value'),
@@ -510,19 +686,108 @@ final class Printer
         $pieces = [];
         foreach ($parts as $part) {
             if ($part instanceof Tag) {
-                $pieces[] = $this->expression($part, $hoists);
+                $piece = $this->expression($part, $hoists);
+                // (<cms:show> drops the white space around its value)
+                $pieces[] = $piece->kind === Expr::VARIABLE && count($parts) > 1 ? self::trimmed($piece) : $piece;
             } elseif ($part->text !== '') {
-                $pieces[] = new Expr(Dialect::string($part->text), Expr::CONSTANT);
+                $pieces[] = Expr::constant($part->text);
             }
         }
         if ($pieces === []) {
-            return new Expr("''", Expr::CONSTANT);
+            return Expr::constant('');
         }
         if (count($pieces) === 1) {
             return $pieces[0];
         }
 
-        return new Expr(implode(' ~ ', array_map(static fn(Expr $piece): string => $piece->operand(), $pieces)), Expr::JOINED);
+        return new Expr(implode(' ~ ', array_map(static fn(Expr $piece): string => $piece->operand(), $pieces)), Expr::JOINED, '', self::tidyEnd($pieces) && self::tidyEnd(array_reverse($pieces), true));
+    }
+
+    /**
+     * Whether the first of the pieces cannot leave white space at that end of the whole. (A piece that is
+     * empty leaves the end to the one behind it.)
+     *
+     * @param list<Expr> $pieces
+     */
+    private static function tidyEnd(array $pieces, bool $reversed = false): bool
+    {
+        foreach ($pieces as $piece) {
+            if ($piece->kind === Expr::CONSTANT && $piece->text !== '') {
+                $char = $piece->text[$reversed ? strlen($piece->text) - 1 : 0];
+
+                return trim($char) !== '';
+            }
+            if (!$piece->tidy) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** A value without the white space at its ends: that is how a tag gets a parameter that is not a constant. */
+    private static function trimmed(Expr $value): Expr
+    {
+        return $value->tidy || $value->kind === Expr::CONSTANT ? $value : new Expr(($value->kind === Expr::JOINED ? '(' . $value->code . ')' : $value->operand()) . '|trim', Expr::CALL, '', true);
+    }
+
+    /**
+     * The same for what can be seen in the template.
+     *
+     * @param list<Tag|Text> $parts
+     * @return list<Tag|Text>
+     */
+    private static function trimmedParts(array $parts): array
+    {
+        while (($parts[0] ?? null) instanceof Text) {
+            $text = ltrim($parts[0]->text);
+            if ($text !== '') {
+                $parts[0] = $text === $parts[0]->text ? $parts[0] : new Text($text, false);
+
+                break;
+            }
+            array_shift($parts);
+        }
+        while (($last = $parts[count($parts) - 1] ?? null) instanceof Text) {
+            $text = rtrim($last->text);
+            if ($text !== '') {
+                $parts[count($parts) - 1] = new Text($text, $last->dropped);
+
+                break;
+            }
+            array_pop($parts);
+        }
+
+        return array_values($parts);
+    }
+
+    /**
+     * Runs a part of an expression whose variables are not put out: the parameters of a tag, a condition.
+     *
+     * @template T
+     * @param \Closure(): T $write
+     * @return T
+     */
+    private function aside(\Closure $write): mixed
+    {
+        $before = $this->printed;
+        $this->printed = null;
+        try {
+            return $write();
+        } finally {
+            $this->printed = $before;
+        }
+    }
+
+    /** A variable that is put out as part of an expression. */
+    private function shown(Expr $value): Expr
+    {
+        if ($this->printed === null || $value->kind !== Expr::VARIABLE || $this->site->isMarkup($value->variable) || $this->site->isPlain($value->variable)) {
+            return $value;
+        }
+        $this->printed[$value->variable] = $value->code;
+
+        return $this->raw ? $value : new Expr($value->code . '|e', Expr::CALL, '', $value->tidy);
     }
 
     /** A tag where Twig expects an expression. */
@@ -531,7 +796,7 @@ final class Printer
         $this->known($tag);
         $first = $tag->params[0] ?? null;
         if ($tag->name === 'show' && !$tag->hasContent() && count($tag->params) === 1 && $first !== null && $first->name === null && $first->kind !== Param::NONE) {
-            return $this->value($first, $hoists);
+            return $this->shown($this->value($first, $hoists));
         }
         if ($tag->name === 'if') {
             return $this->ternary($tag, $hoists);
@@ -540,17 +805,17 @@ final class Printer
             return $this->captured($tag, $hoists);
         }
         if ($tag->name === 'embed') {
-            $call = $this->embed($tag, $hoists);
+            $call = $this->aside(fn(): ?string => $this->embed($tag, $hoists));
             if ($call !== null) {
                 return new Expr($call, Expr::CALL);
             }
         }
-        $arguments = in_array($tag->name, self::CONDITION_TAGS, true) ? $this->condition($tag->params, null) : $this->arguments($tag, $hoists, false);
+        $arguments = $this->aside(fn(): ?string => in_array($tag->name, self::CONDITION_TAGS, true) ? $this->condition($tag->params, null) : $this->arguments($tag, $hoists, false));
         if ($arguments === null) {
             return $this->captured($tag, $hoists);
         }
 
-        return new Expr($this->dialect->function($tag->name) . '(' . $arguments . ')', Expr::CALL);
+        return new Expr($this->dialect->function($tag->name) . '(' . $arguments . ')', Expr::CALL, '', in_array($tag->name, self::TIDY_TAGS, true));
     }
 
     /** `<cms:if a>x<cms:else />y</cms:if>` inside a parameter: `a ? 'x' : 'y'`. */
@@ -563,15 +828,17 @@ final class Printer
         $state = $this->state();
         try {
             $else = "''";
+            $tidy = true;
             foreach (array_reverse($sections) as [$head, $nodes]) {
                 // (nothing in a branch may be captured in advance: only one branch runs)
                 $branch = $this->joined($nodes, null);
+                $tidy = $tidy && $branch->tidy;
                 $else = $head->name === 'else'
                     ? $branch->operand()
-                    : $this->condition($head->params, null) . ' ? ' . $branch->operand() . ' : ' . ($else === "''" || !str_contains($else, ' ? ') ? $else : '(' . $else . ')');
+                    : $this->aside(fn(): string => $this->condition($head->params, null)) . ' ? ' . $branch->operand() . ' : ' . ($else === "''" || !str_contains($else, ' ? ') ? $else : '(' . $else . ')');
             }
 
-            return new Expr($else, Expr::OTHER);
+            return new Expr($else, Expr::OTHER, '', $tidy);
         } catch (NoTwigForm) {
             $this->restore($state);
 
@@ -614,11 +881,14 @@ final class Printer
 
                 continue;
             }
+            $this->arrayInCondition($term->name);
+            $this->arrayInCondition($term->kind === Param::VARIABLE ? $term->value : null);
             $value = match ($term->kind) {
                 // (a constant stays text: next to a variable that does not exist, 0 and '0' are not the same)
                 Param::LITERAL => Dialect::string($term->value),
                 Param::VARIABLE => $this->variable($term->value)->operand(),
-                default => $this->truth($term->parts, $hoists),
+                // (`not` of Twig is true or false: next to a comparison the tag has to give its 0 or 1)
+                default => $term->name === null ? $this->truth($term->parts, $hoists) : $this->joined($term->parts, $hoists)->operand(),
             };
             if ($term->name === null) {
                 $code .= $value;
@@ -630,6 +900,18 @@ final class Printer
         }
 
         return $code === '' ? 'false' : $code;
+    }
+
+    private function arrayInCondition(?string $name): void
+    {
+        if ($name === null || !$this->site->isArray($name) || isset($this->arraysNoted[$name])) {
+            return;
+        }
+        $this->arraysNoted[$name] = true;
+        $this->notes[] = new Note(Note::INFO, $this->line, sprintf(
+            '"%s" holds an array and stands in a condition. In the legacy notation an array counted as empty text there; in Twig an array with entries is true.',
+            $name,
+        ));
     }
 
     /**
@@ -656,6 +938,12 @@ final class Printer
     /** A variable that is read. */
     private function variable(string $name): Expr
     {
+        foreach (array_keys($this->early) as $frame) {
+            if (!isset($this->certain[$frame][$name])) {
+                $this->early[$frame][$name] = true;
+            }
+        }
+        $tidy = !$this->site->isSpaced($name);
         if (isset($this->outlived[$name])) {
             [$line, $tag] = $this->outlived[$name];
             unset($this->outlived[$name]);
@@ -667,7 +955,7 @@ final class Printer
         }
         $written = $this->name($name, 0);
         if (Dialect::isName($written)) {
-            return new Expr($written, Expr::VARIABLE, $name);
+            return new Expr($written, Expr::VARIABLE, $name, $tidy);
         }
         // zoo.mammals.0: Twig reads a path the way Couch does
         $segments = explode('.', $written);
@@ -676,7 +964,7 @@ final class Printer
             $path = $path && (Dialect::isName($segment) || preg_match('/^(?:0|[1-9][0-9]*)$/', $segment) === 1);
         }
 
-        return new Expr($path ? $written : 'var(' . Dialect::string($written) . ')', Expr::VARIABLE, $name);
+        return new Expr($path ? $written : 'var(' . Dialect::string($written) . ')', Expr::VARIABLE, $name, $tidy);
     }
 
     /** The name a variable has in the Twig files. */
@@ -723,6 +1011,9 @@ final class Printer
             ));
         }
         $this->setIn[$name][] = $current;
+        if ($this->branches === 0) {
+            $this->certain[$frame][$name] = true;
+        }
         $this->frames[$frame][$name] ??= $line;
     }
 

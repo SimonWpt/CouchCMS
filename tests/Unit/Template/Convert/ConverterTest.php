@@ -147,6 +147,110 @@ final class ConverterTest extends TestCase
         self::assertFileDoesNotExist($this->dir . '/couch/snippets/x/part.twig');
     }
 
+    public function testOtherFilesNameTheLegacySnippetIfItsTwigVersionIsRefusedOrCannotBeWritten(): void
+    {
+        $this->put('couch/snippets/x/bad.html', 'BAD<cms:set my-name=\'1\' />');
+        $this->put('couch/snippets/x/main.html', "<cms:embed 'x/bad.html' /><cms:show my-name />");
+        $check = static fn(string $code): ?string => str_starts_with($code, 'BAD') ? 'nope' : null;
+        $converter = new Converter($this->dir, $this->dir . '/couch/snippets', $this->dir . '/couch', $this->dir . '/storage/template-backup', new Dialect(static fn(): bool => true), $check);
+
+        $report = $converter->run([$this->dir . '/couch/snippets/x'], true);
+
+        self::assertSame(['failed', 'written'], array_column($report['files'], 'status'));
+        self::assertSame("{{ embed('x/bad.html') }}{{ var('my-name')|raw }}", $this->get('couch/snippets/x/main.twig'));
+        self::assertNotContains('couch/snippets/x/bad.html', $report['unreferenced']);
+
+        $this->put('couch/snippets/closed/part.html', 'part');
+        $this->put('couch/snippets/open.html', "<cms:embed 'closed/part.html' />");
+        chmod($this->dir . '/couch/snippets/closed', 0o550);
+        try {
+            $report = $this->converter()->run([$this->dir . '/couch/snippets/closed', $this->dir . '/couch/snippets/open.html'], true);
+        } finally {
+            chmod($this->dir . '/couch/snippets/closed', 0o750);
+        }
+        self::assertSame(['failed', 'written'], array_column($report['files'], 'status'));
+        self::assertSame("{{ embed('closed/part.html') }}", $this->get('couch/snippets/open.twig'));
+    }
+
+    public function testAPageFileThatCannotBeWrittenLeavesNoTwigFileBehind(): void
+    {
+        $legacy = "<?php require_once( 'couch/cms.php' ); ?>\nhome\n<?php COUCH::invoke(); ?>";
+        $this->put('index.php', $legacy);
+        chmod($this->dir . '/index.php', 0o440);
+        $report = $this->converter()->run([$this->dir . '/index.php'], true);
+        self::assertSame('failed', $report['files'][0]['status']);
+        self::assertFileDoesNotExist($this->dir . '/couch/snippets/pages/index.twig');
+
+        chmod($this->dir . '/index.php', 0o644);
+        chmod($this->dir . '/couch/snippets', 0o755);
+        $report = $this->converter()->run([$this->dir . '/index.php'], true);
+        self::assertSame('written', $report['files'][0]['status']);
+
+        // what the web server could read before it can read now; the originals are nobody else's business
+        clearstatcache();
+        self::assertSame(0o755, fileperms($this->dir . '/couch/snippets/pages') & 0o777);
+        self::assertSame(0o644, fileperms($this->dir . '/couch/snippets/pages/index.twig') & 0o777);
+        self::assertSame(0o750, fileperms($this->dir . '/storage/template-backup') & 0o777);
+
+        // a Twig file left over from somewhere else: the page is not done
+        $this->put('index.php', $legacy);
+        $report = $this->converter()->run([$this->dir . '/index.php'], true);
+        self::assertSame('exists', $report['files'][0]['status']);
+        self::assertStringContainsString('the page file still holds the legacy template', $report['files'][0]['message']);
+    }
+
+    public function testALaterRunDoesNotTakeOneSnippetForAnother(): void
+    {
+        $this->put('couch/snippets/x/part.html', 'HTML-PART');
+        $this->put('couch/snippets/x/part.inc', 'INC-PART');
+        $this->put('couch/snippets/main.html', "<cms:embed 'x/part.inc' /><cms:embed 'x/part.html' />");
+        $this->converter()->run([$this->dir . '/couch/snippets/x'], true);
+
+        $report = $this->converter()->run([$this->dir . '/couch/snippets/main.html'], true);
+
+        self::assertSame("{{ embed('x/part.inc') }}{{ embed('x/part.html') }}", $this->get('couch/snippets/main.twig'));
+        self::assertStringContainsString('"x/part.inc" and another legacy file share the name of their Twig version', $report['files'][0]['notes'][0]['message']);
+        self::assertSame(['couch/snippets/main.html'], $report['unreferenced']);
+    }
+
+    public function testAFileThatIsConvertedAgainKeepsTheNamesOfTheFirstRun(): void
+    {
+        $this->put('couch/snippets/x/set.html', "<cms:set list-title='Hello' /><cms:embed 'x/show.html' />");
+        $this->put('couch/snippets/x/show.html', '<cms:show list-title />');
+        $this->converter()->run([$this->dir . '/couch/snippets/x'], true);
+        self::assertSame('{{ list_title|raw }}', $this->get('couch/snippets/x/show.twig'));
+
+        $report = $this->converter()->run([$this->dir . '/couch/snippets/x/show.html'], true, true, true, true);
+        self::assertSame(['written', '{{ list_title|raw }}'], [$report['files'][0]['status'], $report['files'][0]['twig']]);
+
+        $this->converter()->run([$this->dir . '/couch/snippets/x'], true, true, true, true);
+        self::assertSame("{% set list_title = 'Hello' %}{{ embed('x/show.twig') }}", $this->get('couch/snippets/x/set.twig'));
+    }
+
+    public function testNamesThatCouchOrTheCodeOfTheSiteUsesStay(): void
+    {
+        $this->put('couch/addons/mine/mine.php', "<?php \$CTX->set( 'both-ways', 'x' ); \$FUNCS->embed( 'x/box.html' );");
+        $this->put('couch/snippets/x/box.html', 'box');
+        $this->put('couch/snippets/x/a.html', "<cms:set both-ways='1' /><cms:set mine-only='1' /><cms:show both-ways /><cms:show mine-only /><cms:show addon-title /><cms:show frm_your-name /><cms:show k_error_your-name />");
+
+        $report = $this->converter()->run([$this->dir . '/couch/snippets/x'], true);
+
+        self::assertSame(
+            "{% do set_var('both-ways', '1') %}{% set mine_only = '1' %}{{ var('both-ways')|raw }}{{ mine_only|raw }}{{ var('addon-title')|raw }}{{ var('frm_your-name')|raw }}{{ var('k_error_your-name')|raw }}",
+            $this->get('couch/snippets/x/a.twig'),
+        );
+        self::assertSame(['couch/snippets/x/a.html'], $report['unreferenced']);
+        self::assertSame([], $report['runtime']);
+    }
+
+    public function testAnArrayInAConditionIsNamed(): void
+    {
+        $this->put('couch/snippets/a.html', "<cms:set arr='[1,2]' is_json='1' /><cms:if arr>T</cms:if><cms:if arr==''>E</cms:if>");
+        $notes = $this->converter()->run([$this->dir . '/couch/snippets/a.html'])['files'][0]['notes'];
+
+        self::assertCount(1, array_filter($notes, static fn(array $note): bool => str_contains($note['message'], '"arr" holds an array and stands in a condition')));
+    }
+
     public function testAFieldThatHoldsHtmlNeedsNoRawUnlessTheNameIsUsedForSomethingElse(): void
     {
         $this->put('page.php', "<?php require_once('couch/cms.php'); ?><cms:template><cms:editable name='body' type='richtext' /><cms:editable name='lead' type='nicedit' /><cms:editable name='note' type='richtext' /><cms:editable name='plain' type='text' /></cms:template><?php COUCH::invoke(); ?>");

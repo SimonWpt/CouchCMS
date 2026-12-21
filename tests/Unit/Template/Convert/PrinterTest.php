@@ -85,7 +85,7 @@ final class PrinterTest extends TestCase
         // variables
         yield 'set' => ["<cms:set a='1' /><cms:set b=a /><cms:set c=\"x<cms:show a />\" />", "{% set a = '1' %}{% set b = a %}{% set c = 'x' ~ a %}"];
         yield 'set with a scope' => ["<cms:set a='1' 'global' /><cms:set b='2' scope='parent' />", "{% set a = '1' %}{% set b = '2' %}"];
-        yield 'set from a loop' => ['<cms:set list="<cms:pages><cms:show k_page_id />,</cms:pages>" />', '{% set list %}{% pages %}{{ k_page_id }},{% endpages %}{% endset %}'];
+        yield 'set from a loop' => ['<cms:set list="<cms:pages><cms:show k_page_id />,</cms:pages>" />', '{% set list %}{% pages %}{{ k_page_id }},{% endpages %}{% endset %}{% set list = list|trim %}'];
         yield 'set of a name Twig cannot write' => ["<cms:set my-var='1' /><cms:set a.b=c />", "{% do set_var('my-var', '1') %}{% do set_var('a.b', c) %}"];
         yield 'set that only the tag can do' => ["<cms:set a='[1]' is_json='1' />", "{{ cms_set(a='[1]', is_json=1) }}"];
         yield 'incr takes a name' => ["<cms:incr n /><cms:incr my-n '2' />", "{{ incr(n) }}{{ cms_embed(code='<cms:incr my-n \\'2\\' />') }}"];
@@ -158,10 +158,10 @@ final class PrinterTest extends TestCase
             "\"{% escape_json %}\n  {{ k_page_id }}{##}\n  {% endescape_json %}\"",
             "\"{% escape_json %}\n  {{ k_page_id }}{##}\n  {% endescape_json %}\"",
         ];
-        yield 'a line break inside a parameter belongs to the value' => [
+        yield 'a line break inside a parameter belongs to the value, but not at its ends' => [
             "<cms:set a=\"\n<cms:pages>\n<cms:show k_page_id />\n  x</cms:pages>\" />",
-            "{% set a %}{{ \"\\n\" }}{% pages %}\n{{ k_page_id }}{##}\n  x{% endpages %}{% endset %}",
-            "{% set a %}{{ \"\\n\" }}{% pages %}\n{{ k_page_id }}{##}\n  x{% endpages %}{% endset %}",
+            "{% set a %}{% pages %}\n{{ k_page_id }}{##}\n  x{% endpages %}{% endset %}{% set a = a|trim %}",
+            "{% set a %}{% pages %}\n{{ k_page_id }}{##}\n  x{% endpages %}{% endset %}{% set a = a|trim %}",
         ];
     }
 
@@ -208,6 +208,41 @@ final class PrinterTest extends TestCase
         self::assertSame('{{ title }}|{{ body }}|{{ k_page_id }}', $code);
         self::assertCount(1, $notes);
         self::assertStringContainsString('"title" is escaped now', $notes[0]->message);
+    }
+
+    public function testWithoutRawTheVariablesInsideAnExpressionAreEscapedToo(): void
+    {
+        $legacy = '<cms:show "<cms:if k_page_id><b><cms:show user_text /></b></cms:if>" />';
+        [$code, $notes] = self::convert($legacy, raw: false);
+        self::assertSame("{{ (k_page_id ? '<b>' ~ user_text|e ~ '</b>' : '')|raw }}", $code);
+        self::assertCount(1, $notes);
+        self::assertStringContainsString('"user_text" is escaped now inside an expression', $notes[0]->message);
+
+        [$code, $notes] = self::convert($legacy);
+        self::assertSame("{{ (k_page_id ? '<b>' ~ user_text ~ '</b>' : '')|raw }}", $code);
+        self::assertSame([Note::RAW], array_map(static fn(Note $note): string => $note->kind, $notes));
+
+        // a parameter is a value, not an output
+        [$code] = self::convert('<cms:show "<cms:if k_page_id><cms:foo a="<cms:show user_text />" /></cms:if>" />', raw: false);
+        self::assertSame("{{ (k_page_id ? foo(a=user_text) : '')|raw }}", $code);
+    }
+
+    public function testAValueThatSurvivesIntoTheNextRunOfAnInnerLoopIsNamed(): void
+    {
+        $scope = static fn(string $legacy): array => array_values(array_map(
+            static fn(Note $note): string => $note->line . ':' . $note->message,
+            array_filter(self::convert($legacy)[1], static fn(Note $note): bool => $note->kind === Note::SCOPE),
+        ));
+
+        $notes = $scope("<cms:repeat '2'>\n<cms:repeat '2'><cms:if k_count=='1'>\n<cms:set f='1' /></cms:if><cms:if f>F</cms:if></cms:repeat></cms:repeat>");
+        self::assertCount(1, $notes);
+        self::assertStringStartsWith('3:"f" is set inside <cms:repeat>, which runs again and again inside <cms:repeat>.', $notes[0]);
+        self::assertCount(1, $scope("<cms:pages><cms:repeat '2'><cms:show f /><cms:set f='1' /></cms:repeat></cms:pages>"));
+
+        // set first and read afterwards, or not inside a loop: no difference
+        self::assertSame([], $scope("<cms:repeat '2'><cms:repeat '2'><cms:set f='1' /><cms:if f>F</cms:if></cms:repeat></cms:repeat>"));
+        self::assertSame([], $scope("<cms:repeat '2'><cms:if k_count=='1'><cms:set f='1' /></cms:if><cms:if f>F</cms:if></cms:repeat>"));
+        self::assertSame([], $scope("<cms:hide><cms:repeat '2'><cms:show f /><cms:set f='1' /></cms:repeat></cms:hide>"));
     }
 
     /**

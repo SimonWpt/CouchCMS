@@ -21,8 +21,21 @@ final readonly class Expr
 
     /**
      * @param string $variable For a variable: its name in the legacy file
+     * @param bool $tidy       Whether the value cannot begin or end with white space
+     * @param string $text     For a constant: the text itself
      */
-    public function __construct(public string $code, public int $kind, public string $variable = '') {}
+    public function __construct(
+        public string $code,
+        public int $kind,
+        public string $variable = '',
+        public bool $tidy = false,
+        public string $text = '',
+    ) {}
+
+    public static function constant(string $text): self
+    {
+        return new self(Dialect::string($text), self::CONSTANT, '', trim($text) === $text, $text);
+    }
 
     /** The expression as an operand of `~`, a comparison or a filter. */
     public function operand(): string

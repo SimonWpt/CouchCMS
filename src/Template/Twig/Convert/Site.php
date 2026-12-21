@@ -6,7 +6,7 @@ namespace CouchCMS\Template\Twig\Convert;
 
 /**
  * What the converter knows about the site beyond the file it is converting: which snippets have a Twig
- * version, which variables get a new name, and which fields hold HTML.
+ * version, which variables get a new name, and what the variables hold.
  */
 final readonly class Site
 {
@@ -27,11 +27,17 @@ final readonly class Site
      * @param array<string, string> $twins   legacy snippet => its Twig version, both relative to the snippets folder
      * @param array<string, string> $renames variable as written => its name in Twig files
      * @param list<string> $markup           fields that hold HTML (richtext, nicedit)
+     * @param list<string> $spaced           variables with text that may begin or end with white space
+     * @param list<string> $arrays           variables the templates fill with an array
+     * @param list<string> $shared           legacy snippets that have the name of their Twig version in common with another one
      */
     public function __construct(
         public array $twins = [],
         public array $renames = [],
         public array $markup = [],
+        public array $spaced = [],
+        public array $arrays = [],
+        public array $shared = [],
     ) {}
 
     /** The name `embed` uses for a file of the snippets folder. */
@@ -50,6 +56,12 @@ final readonly class Site
         return $this->twins[self::snippet($legacy)] ?? null;
     }
 
+    /** Whether it is open which snippet the Twig file of this name was made from. */
+    public function isShared(string $legacy): bool
+    {
+        return in_array(self::snippet($legacy), $this->shared, true);
+    }
+
     public function rename(string $variable): ?string
     {
         return $this->renames[$variable] ?? null;
@@ -59,6 +71,16 @@ final readonly class Site
     public function isMarkup(string $variable): bool
     {
         return in_array($variable, self::MARKUP, true) || in_array($variable, $this->markup, true);
+    }
+
+    public function isSpaced(string $variable): bool
+    {
+        return in_array($variable, $this->spaced, true) && !$this->isArray($variable);
+    }
+
+    public function isArray(string $variable): bool
+    {
+        return in_array($variable, $this->arrays, true);
     }
 
     /** Whether escaping cannot change the value. */
