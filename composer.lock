@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "84d76e90e9ecb2d905e685db1eeaae59",
+    "content-hash": "309426959637fb07a4b95d43c3b9f07c",
     "packages": [
         {
             "name": "ezyang/htmlpurifier",
@@ -4941,7 +4941,8 @@
         "ext-openssl": "*",
         "ext-pdo": "*",
         "ext-pdo_sqlite": "*",
-        "ext-sodium": "*"
+        "ext-sodium": "*",
+        "ext-tokenizer": "*"
     },
     "platform-dev": {},
     "plugin-api-version": "2.11.0"

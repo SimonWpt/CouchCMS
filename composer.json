@@ -16,6 +16,7 @@
         "ext-pdo": "*",
         "ext-pdo_sqlite": "*",
         "ext-sodium": "*",
+        "ext-tokenizer": "*",
         "ezyang/htmlpurifier": "^4.18",
         "monolog/monolog": "^3.8",
         "phpmailer/phpmailer": "^7.4",

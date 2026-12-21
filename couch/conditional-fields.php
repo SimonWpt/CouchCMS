@@ -426,8 +426,8 @@ echo("
             $params = array();
             foreach( $attributes as $attr ){
                 $param = array();
-                $param['lhs'] = $attr['name'];
-                $param['op'] = $attr['op'];
+                $param['lhs'] = $attr['name'] ?? '';
+                $param['op'] = $attr['op'] ?? '';
                 switch( $attr['value_type'] ){
                     case K_VAL_TYPE_LITERAL:
                         $quote_type = $attr['quote_type'];

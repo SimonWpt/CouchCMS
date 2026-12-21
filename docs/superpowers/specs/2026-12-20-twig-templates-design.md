@@ -381,3 +381,31 @@ Each stage is mergeable on its own.
   switch for "exactly one line break", so the converter (stage 2) cannot always keep white space
   byte for byte with `-}}` alone; it has to join lines where that matters.
 - Twig filters see stored entities (`&amp;`), because Couch stores filtered text that way.
+
+### Found while building stage 2
+
+- White space can be kept after all. Where nothing but the dropped line break stands between an
+  output and what follows, `-}}` removes exactly that; where indentation follows, a line break in the
+  page is next to white space anyway, and `--exact` writes `{{ … }}{##}` (Twig drops the line break
+  behind a comment). The default output is therefore exact in most places, not only "the same after
+  collapsing".
+- `|raw` and field knowledge: the converter reads every legacy template of the site, not only the
+  files of the run, to learn which fields are `richtext` / `nicedit`. A name that the templates also
+  use for a variable of their own is not trusted. Titles and text fields can hold HTML that an admin
+  typed, so they get `|raw`; `--no-raw` is the switch for sites that want escaping instead. *(Author's
+  call: the option is not in the design above.)*
+- A dropped `'global'` changes nothing and is counted, not listed. What is listed is where a template
+  can tell the difference between the two rules for `set`: a variable read behind the tag it was set
+  in, or set inside a tag while it has a value from outside.
+- Real sites write `<cms:embed value='x.html' />`: the tag takes its first parameter as the file
+  whatever its name. The converter does the same.
+- A tag with content inside a parameter (a loop) is captured into a variable in front of the tag. In
+  `else_if` that must not happen before it is its turn, so the chain continues inside `{% else %}`;
+  in the condition of `while` it cannot be done and the tag is kept as legacy code.
+- A constant in a condition stays text (`a == '0'`): next to a variable that does not exist, PHP
+  compares `0` and `'0'` differently, and the legacy evaluator compared text.
+- What a tag returns is handed to Twig as HTML only if it holds a character escaping would change.
+  Before, `{% if add(1, 2) > 2 %}` compared an object with a number and was always false.
+- The legacy parser did not count the line break it drops behind a tag: line numbers in its error
+  messages were too low. Fixed, since the report of the converter names lines.
+- The converter checks its own result: a file Twig does not accept is not written.

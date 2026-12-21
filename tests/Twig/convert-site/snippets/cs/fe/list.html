@@ -1,0 +1,29 @@
+<cms:if k_folder_name=='neu'>
+  <cms:set list-title='Neues'/>
+<cms:else />
+  <cms:set list-title='Alles'/>
+</cms:if>
+
+<cms:if k_folder_name><cms:set foldername=k_folder_name /></cms:if>
+
+<section class="list">
+  <h2><cms:show list-title /></h2>
+  <cms:pages masterpage='cs-shop.php' orderby='page_name' order='asc' folder=foldername limit='6' paginate='1'>
+    <cms:set shown=k_count 'global' />
+    <a href="<cms:show k_page_link />" class="item <cms:if k_count=='1'>first</cms:if>">
+      <cms:if cs_html>
+        <div class="html"><cms:show cs_html /></div>
+      <cms:else />
+        <cms:show_repeatable 'cs_images'>
+          <cms:if k_count lt '2'>
+            <img src="<cms:show cs_image />" alt="<cms:show cs_caption />">
+          </cms:if>
+        </cms:show_repeatable>
+      </cms:if>
+      <p class="h4"><cms:show k_page_title /></p>
+      <p><cms:date k_page_date format='d.m.Y' /></p>
+      <cms:excerptHTML count='4'><cms:show cs_text /></cms:excerptHTML>
+    </a>
+    <cms:no_results><p>Nichts da.</p></cms:no_results>
+  </cms:pages>
+</section>

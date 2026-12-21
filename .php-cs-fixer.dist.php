@@ -12,6 +12,7 @@ $finder = Finder::create()
         __DIR__ . '/tests',
     ])
     ->notPath('Twig/corpus/site') // page files of the test site for the Twig corpus: Couch templates, not PHP code
+    ->notPath('Twig/convert-site') // the same for the site the converter is tested on
     ->name('*.php');
 
 return (new Config())

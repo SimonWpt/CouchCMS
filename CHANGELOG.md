@@ -84,11 +84,22 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
     a legacy file embeds a Twig file with `<cms:twig 'part.twig' />`, a Twig file a legacy one with `embed()`
   * `$FUNCS->register_function()` adds PHP functions to Twig files
   * `bin/couch template:lint` checks Twig files; the web server rules refuse to serve `.twig`
+  * `bin/couch template:convert` writes legacy templates in Twig: a snippet gets a `.twig` file next to
+    it, a page file becomes the line that renders its Twig file (PHP code in front of the template, such
+    as a `header()` call, stays; the original goes to `storage/template-backup/`), and a report names
+    what to look at. What cannot be written in Twig with the same result stays legacy code or is named in
+    the report
+- `embed()` in a Twig file takes parameters of any name; a parameter called `file` ended the page with an
+  error
+- Richtext fields of extended folders and extended comments are marked as HTML: Twig files put them out as
+  they are
 - Conditional fields work again: the function of a field (`not_active`) was no longer read back after
   the restriction of `unserialize()`, which ended the edit form of the admin panel with an error
 - Fixed PHP warnings in `cms:dump` with an array in scope, in `cms:get_field` / `cms:get_global` for a
   field that does not exist, in `cms:parentfolders`, in inputs inside `cms:fieldset`, in the
   parameter backup of an editable with a function, and for a logged-in user without a website who comments
+- Error messages of the template parser name the right line (the line break that is dropped behind a
+  tag was not counted)
 - Twig: a tile (`{% tile %}`) or `{% globals %}` takes the fields of a snippet it embeds with `embed()`,
   as with `<cms:embed>`. They were not defined, and the next visit of a super-admin marked the fields
   of existing tiles as deleted. Compiled Twig templates are rebuilt when the compiler changes, not only

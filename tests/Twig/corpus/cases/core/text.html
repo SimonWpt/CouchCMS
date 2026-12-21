@@ -3,6 +3,10 @@ EXC=[<cms:excerpt count='3'><cms:show body /></cms:excerpt>]
 EXCH=[<cms:excerptHTML count='4' ignore='em'><cms:show body /></cms:excerptHTML>]
 NL=[<cms:nl2br>a
 b</cms:nl2br>]
+NLI=[<cms:nl2br>
+    <cms:show k_page_name />
+    <cms:show k_page_name />
+    </cms:nl2br>]
 ENC=[<cms:html_encode><b>"x" & y</b></cms:html_encode>]
 TRIM=[<cms:trim>   mitte   </cms:trim>]
 JSON=[<cms:escape_json>Zeile "eins"

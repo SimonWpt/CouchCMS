@@ -7688,7 +7688,7 @@ MAP;
         function k_extends( $params, $node ){
             global $FUNCS, $CTX;
 
-            if( !$node->processed ) return;
+            if( empty($node->processed) ) return; // (not the first tag of its file)
 
             $level = count($CTX->ctx)-1;
 

@@ -24,6 +24,7 @@ define('K_COUCH_DIR', str_replace('\\', '/', dirname(__DIR__)) . '/couch/');
 
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_SERVER['REQUEST_URI'] = '/';
+$_GET['nc'] = '1'; // (the page cache must not answer in place of the site)
 $_SERVER['SERVER_NAME'] = 'localhost';
 $_SERVER['HTTP_HOST'] = 'localhost';
 $_SERVER['SERVER_PORT'] = '80';

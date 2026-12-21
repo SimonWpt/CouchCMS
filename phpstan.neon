@@ -6,6 +6,7 @@ parameters:
     excludePaths:
         # page files of the test site for the Twig corpus: Couch templates, not PHP code
         - tests/Twig/corpus/site
+        - tests/Twig/convert-site
     scanFiles:
         - couch/parser/parser.php
         - couch/parser/HTMLParser.php

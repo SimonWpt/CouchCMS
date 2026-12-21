@@ -107,3 +107,6 @@ Updating an installation of this fork
    sure the web server refuses to serve `*.twig`: the shipped `.htaccess` and the Nginx example do; a
    site with its own rules (step 5) has to take that rule over. Compiled templates go to
    `storage/cache/twig`, which has to be writable like the rest of `storage/`.
+   `bin/couch template:convert` writes existing templates in Twig, file by file or all at once; it
+   keeps the legacy snippets and puts the original of a converted page file into
+   `storage/template-backup/`.

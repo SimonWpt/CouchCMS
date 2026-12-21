@@ -732,9 +732,9 @@
                             $processing_cond = false;
                             $brackets_count = 0;
 
-                            // skip the newline immediately following this tag
+                            // skip the newline immediately following this tag (it still counts as a line)
                             if( ($this->str[$this->pos+1] ?? '') === "\r" ){ $this->pos++; }
-                            if( ($this->str[$this->pos+1] ?? '') === "\n" ){ $this->pos++; }
+                            if( ($this->str[$this->pos+1] ?? '') === "\n" ){ $this->pos++; $this->line_num++; }
 
                             $starts = $this->pos+1;
                             $this->state = K_STATE_TEXT;
@@ -750,9 +750,9 @@
                                 $this->curr_node = &$this->stack[count($this->stack)-1];
                                 unset( $this->stack[count($this->stack)-1] );
 
-                                // skip the newline immediately following this tag
+                                // skip the newline immediately following this tag (it still counts as a line)
                                 if( ($this->str[$this->pos+1] ?? '') === "\r" ){ $this->pos++; }
-                                if( ($this->str[$this->pos+1] ?? '') === "\n" ){ $this->pos++; }
+                                if( ($this->str[$this->pos+1] ?? '') === "\n" ){ $this->pos++; $this->line_num++; }
 
                                 $starts = $this->pos+1;
                                 $this->state = K_STATE_TEXT;
@@ -892,7 +892,7 @@
                                         $next_quote = $this->find_next_quote( $this->pos+1 );
                                         if( ($code_starts !== false && $next_quote !== false) && ($code_starts < $next_quote) ){
                                             $attr['value_type'] = K_VAL_TYPE_SPECIAL;
-                                            $parser = new KParser( $this->str, $this->line_num, $this->pos+1, '"', $this->id_prefix );
+                                            $parser = new static( $this->str, $this->line_num, $this->pos+1, '"', $this->id_prefix ); // (a subclass reads nested code as itself)
                                             $attr['value'] = $parser->get_DOM();
                                             $this->line_num = $parser->line_num;
                                             $this->pos = $parser->pos;

@@ -1,6 +1,6 @@
 Requirements
 ------------
-* PHP 8.5 with the extensions `pdo_sqlite`, `intl`, `mbstring`, `gd`, `exif`, `fileinfo`, `sodium`, `openssl`, `curl` and `json`
+* PHP 8.5 with the extensions `pdo_sqlite`, `intl`, `mbstring`, `gd`, `exif`, `fileinfo`, `sodium`, `openssl`, `curl`, `json` and `tokenizer`
 * [Composer](https://getcomposer.org/)
 * Apache (the bundled `.htaccess` files are used) or Nginx (see `deploy/nginx-couchcms.conf.example`)
 * No database server: data is stored in a SQLite file

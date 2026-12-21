@@ -63,6 +63,33 @@ final class LegacyParserCharacterizationTest extends TestCase
         self::assertSame('!', $dom->children[2]->text);
     }
 
+    public function testLineNumbersCountTheLineBreakBehindATag(): void
+    {
+        // the parser drops the line break that follows a tag; it is a line all the same
+        $template = "<cms:a />\n<cms:b>\n<cms:c />\n</cms:b>\n<cms:d x=\"<cms:e />\n<cms:f />\" />";
+        $parser = new KParser($template, 1);
+        $dom = $parser->get_DOM();
+
+        $lines = [];
+        $walk = static function (\KNode $node) use (&$walk, &$lines): void {
+            foreach ($node->children as $child) {
+                if ($child->type !== K_NODE_TYPE_CODE) {
+                    continue;
+                }
+                $lines[$child->name] = $child->line_num;
+                foreach ($child->attributes as $attribute) {
+                    if ($attribute['value'] instanceof \KNode) {
+                        $walk($attribute['value']);
+                    }
+                }
+                $walk($child);
+            }
+        };
+        $walk($dom);
+
+        self::assertSame(['a' => 1, 'b' => 2, 'c' => 3, 'd' => 6, 'e' => 5, 'f' => 6], $lines); // (a tag counts where it ends)
+    }
+
     public function testParsesNestedPagesAndConditionalTags(): void
     {
         $template = '<cms:pages masterpage="blog.php"><cms:if k_page_title == "Hi"><b><cms:show k_page_title /></b></cms:if></cms:pages>';
