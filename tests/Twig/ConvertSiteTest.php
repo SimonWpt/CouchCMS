@@ -103,7 +103,9 @@ final class ConvertSiteTest extends TwigTestCase
         // a variable with a hyphen, named in converted files only
         self::assertStringContainsString('renamed: line 2: "list-title" is called "list_title" now', $out);
         // a snippet outside of what was converted
-        self::assertStringContainsString('embed: line 11: "cs-old/note.html" has no Twig version', $out);
+        self::assertStringContainsString('embed: line 14: "cs-old/note.html" has no Twig version', $out);
+        // PHP code of the site's own in front of the template stays in the page file
+        self::assertStringContainsString('info: line 3: The PHP code in front of the template stays in the page file', $out);
         self::assertStringContainsString("The scope 'global' was removed from 1 <cms:set>", $out);
         self::assertMatchesRegularExpression('~raw: line \d+: "k_page_title" got \|raw~', $out);
         self::assertStringNotContainsString('"cs_text" got |raw', $out, 'A richtext field is HTML by itself');
@@ -128,6 +130,10 @@ final class ConvertSiteTest extends TwigTestCase
         $fixture = self::fixture();
 
         self::assertSame("<?php require_once( 'couch/cms.php' ); COUCH::render( 'pages/cs-shop.twig' );\n", file_get_contents($dir . '/cs-shop.php'));
+        self::assertSame(
+            "<?php require_once( 'couch/cms.php' );\nheader( 'X-Cs-Info: 1' ); // a page file with code of its own in front of the template\nCOUCH::render( 'pages/cs-info.twig' );\n",
+            file_get_contents($dir . '/cs-info.php'),
+        );
         $backups = glob($dir . '/storage/template-backup/*/cs-shop.php') ?: [];
         self::assertCount(1, $backups);
         self::assertSame($fixture['cs-shop.php'], file_get_contents($backups[0]));
@@ -226,7 +232,7 @@ final class ConvertSiteTest extends TwigTestCase
         $out = $result['out'];
 
         self::assertSame(1, $result['code'], $out . $result['err']);
-        self::assertMatchesRegularExpression('~^cs-code\.php -> couch/snippets/pages/cs-code\.twig \[failed\]\n    The file holds PHP code other than the two lines of Couch~m', $out);
+        self::assertMatchesRegularExpression('~^cs-code\.php -> couch/snippets/pages/cs-code\.twig \[failed\]\n    The file holds PHP code inside or behind its template~m', $out);
         self::assertSame(self::fixture()['cs-code.php'], file_get_contents($site->dir . '/cs-code.php'));
         self::assertFileDoesNotExist($site->dir . '/couch/snippets/pages/cs-code.twig');
         self::assertMatchesRegularExpression('~^couch/snippets/cs-bad/broken\.html -> couch/snippets/cs-bad/broken\.twig \[failed\]\n    The legacy parser refuses the file: .* \(line 2\)\.~m', $out);

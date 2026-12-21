@@ -33,6 +33,13 @@ final class Printer
         'get_field', 'while',
     ];
 
+    /**
+     * Tags whose content does not end up as markup in which runs of white space read as one blank: a line
+     * break in it becomes <br />, or stands in a JSON or JavaScript string, an attribute or a variable.
+     * Their content is always written to give the same bytes.
+     */
+    private const array EXACT_CONTENT = ['nl2br', 'escape_json', 'addslashes', 'html_encode', 'capture'];
+
     /** Tags that take the name of a variable, not its value, as their first parameter. */
     private const array NAME_TAGS = ['incr', 'decr'];
 
@@ -197,7 +204,7 @@ final class Printer
             $this->open[] = [++$this->opened, $tag->name];
         }
         try {
-            return $this->body($tag->children, $exact);
+            return $this->body($tag->children, $exact || in_array($tag->name, self::EXACT_CONTENT, true));
         } finally {
             if ($scoped) {
                 array_pop($this->open);

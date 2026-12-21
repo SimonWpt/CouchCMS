@@ -1,4 +1,7 @@
-<?php require_once( 'couch/cms.php' ); ?>
+<?php
+require_once( 'couch/cms.php' );
+header( 'X-Cs-Info: 1' ); // a page file with code of its own in front of the template
+?>
 <cms:template title='Info'>
     <cms:editable name='hinweis' type='text' />
 </cms:template>

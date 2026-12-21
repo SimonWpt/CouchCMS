@@ -85,8 +85,9 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
   * `$FUNCS->register_function()` adds PHP functions to Twig files
   * `bin/couch template:lint` checks Twig files; the web server rules refuse to serve `.twig`
   * `bin/couch template:convert` writes legacy templates in Twig: a snippet gets a `.twig` file next to
-    it, a page file becomes the line that renders its Twig file (the original goes to
-    `storage/template-backup/`), and a report names what to look at
+    it, a page file becomes the line that renders its Twig file (PHP code in front of the template, such
+    as a `header()` call, stays; the original goes to `storage/template-backup/`), and a report names
+    what to look at
 - Conditional fields work again: the function of a field (`not_active`) was no longer read back after
   the restriction of `unserialize()`, which ended the edit form of the admin panel with an error
 - Fixed PHP warnings in `cms:dump` with an array in scope, in `cms:get_field` / `cms:get_global` for a

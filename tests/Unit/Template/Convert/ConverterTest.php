@@ -173,8 +173,40 @@ final class ConverterTest extends TestCase
         self::assertSame(3, $other->offset);
         self::assertSame("<?php require_once dirname(__FILE__) . '/../couch/cms.php'; COUCH::render( 'pages/a.twig', K_IGNORE_CONTEXT );\n", $other->stub('pages/a.twig'));
 
-        // PHP of the site's own: not for the converter
-        self::assertNull(PageFile::read("<?php require_once( 'couch/cms.php' ); \$a = 1; ?>x<?php COUCH::invoke(); ?>"));
+        // PHP of the site's own in front of the template stays in the page file, on lines of its own
+        // (a comment with two slashes ends at the closing tag: the call behind it must not end up in the comment)
+        $prolog = PageFile::read("<?php \nrequire_once( 'couch/cms.php' ); \nheader(\"Content-Security-Policy: default-src 'self'\"); // CSP ?>\n<h1>x</h1><?php COUCH::invoke(); ?>");
+        self::assertNotNull($prolog);
+        self::assertSame('<h1>x</h1>', $prolog->body);
+        self::assertSame(3, $prolog->offset);
+        self::assertSame(3, $prolog->prologLine);
+        self::assertSame(
+            "<?php require_once( 'couch/cms.php' );\nheader(\"Content-Security-Policy: default-src 'self'\"); // CSP\nCOUCH::render( 'pages/a.twig' );\n",
+            $prolog->stub('pages/a.twig'),
+        );
+        $semicolon = PageFile::read("<?php require_once( 'couch/cms.php' ); \$s = '?>'; header('X-A: 1') /* last */ ?>x<?php COUCH::invoke(); ?>");
+        self::assertNotNull($semicolon);
+        self::assertSame('x', $semicolon->body);
+        self::assertSame("<?php require_once( 'couch/cms.php' );\n\$s = '?>'; header('X-A: 1'); /* last */\nCOUCH::render( 'pages/a.twig' );\n", $semicolon->stub('pages/a.twig'));
+        // the closing tag stands for a semicolon, behind a closing brace as well
+        $closure = PageFile::read("<?php require_once( 'couch/cms.php' ); \$f = function () { return 1; } ?>x<?php COUCH::invoke(); ?>");
+        self::assertNotNull($closure);
+        self::assertSame("<?php require_once( 'couch/cms.php' );\n\$f = function () { return 1; };\nCOUCH::render( 'pages/a.twig' );\n", $closure->stub('pages/a.twig'));
+        $block = PageFile::read("<?php require_once( 'couch/cms.php' ); if (\$a) { \$b = 1; } ?>x<?php COUCH::invoke(); ?>");
+        self::assertNotNull($block);
+        self::assertSame("<?php require_once( 'couch/cms.php' );\nif (\$a) { \$b = 1; };\nCOUCH::render( 'pages/a.twig' );\n", $block->stub('pages/a.twig'));
+        // (without it the call would become the body of the if)
+        $empty = PageFile::read("<?php require_once( 'couch/cms.php' ); if (\$a) ?>x<?php COUCH::invoke(); ?>");
+        self::assertNotNull($empty);
+        self::assertSame("<?php require_once( 'couch/cms.php' );\nif (\$a);\nCOUCH::render( 'pages/a.twig' );\n", $empty->stub('pages/a.twig'));
+        foreach ([$prolog, $semicolon, $closure, $block, $empty] as $page) {
+            \PhpToken::tokenize($page->stub('pages/a.twig'), TOKEN_PARSE); // (throws if the page file would not be PHP)
+        }
+        // a block that the template would have to close: the original is no PHP either
+        self::assertNull(PageFile::read("<?php require_once( 'couch/cms.php' ); if (\$a) { ?>x<?php COUCH::invoke(); ?>"));
+
+        // PHP of the site's own inside or behind the template: not for the converter
+        self::assertNull(PageFile::read("<?php require_once( 'couch/cms.php' ); \$a = 1; ?>x<?php echo 1; ?>y<?php COUCH::invoke(); ?>"));
         self::assertNull(PageFile::read("<?php require_once( 'couch/cms.php' ); ?>x<?php echo 1; ?>y<?php COUCH::invoke(); ?>"));
         self::assertNull(PageFile::read("<?php require_once( 'couch/cms.php' ); ?>x<?php COUCH::invoke(); ?>y<?php echo 1;"));
         self::assertTrue(PageFile::isOne("<?php require_once( 'couch/cms.php' ); \$a = 1; ?>x<?php COUCH::invoke(); ?>"));

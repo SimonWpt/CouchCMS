@@ -9,7 +9,7 @@ Take any HTML/CSS template and make it CMS enabled in minutes. Just drop in a fe
 #### About this fork
 This repository is a modernized fork of CouchCMS 2.4. Templates and tags work as before, but the platform underneath has changed:
 
-* **PHP 8.5** is required (with the `pdo_sqlite`, `intl`, `mbstring`, `gd`, `exif`, `fileinfo`, `sodium`, `openssl` and `curl` extensions). Dependencies are installed with Composer.
+* **PHP 8.5** is required (with the `pdo_sqlite`, `intl`, `mbstring`, `gd`, `exif`, `fileinfo`, `sodium`, `openssl`, `curl` and `tokenizer` extensions). Dependencies are installed with Composer.
 * **SQLite instead of MySQL.** All data lives in a single SQLite database (`storage/database/couch.sqlite`, WAL mode). The legacy code still speaks its MySQL dialect; a compatibility layer translates it. A readable copy of every page is additionally written to `content/` for `cms:aggregate` and static export. The database is the source of truth; `content/` can always be regenerated from it.
 * **Quill replaces CKEditor**, and a built-in media browser replaces KCFinder.
 * **Security hardening**: Argon2id password hashes (old hashes are upgraded on login), revocable sessions, CSRF tokens on login and admin actions, HTML sanitizing of rich text, confined file paths, security headers, a locked-down web installer.

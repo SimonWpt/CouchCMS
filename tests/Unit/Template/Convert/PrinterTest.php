@@ -148,6 +148,16 @@ final class PrinterTest extends TestCase
             "{% if a %}\nx\n{% endif %}\n",
             "{% if a %}\nx\n{% endif %}\n",
         ];
+        yield 'inside nl2br every line break counts: it would become <br />' => [
+            "<p>\n  <cms:nl2br>\n    <cms:show k_page_id />\n  </cms:nl2br>\n</p>",
+            "<p>\n  {% nl2br %}\n    {{ k_page_id }}{##}\n  {% endnl2br %}\n</p>",
+            "<p>\n  {% nl2br %}\n    {{ k_page_id }}{##}\n  {% endnl2br %}\n</p>",
+        ];
+        yield 'inside escape_json every line break counts: it would end up in the string' => [
+            "\"<cms:escape_json>\n  <cms:show k_page_id />\n  </cms:escape_json>\"",
+            "\"{% escape_json %}\n  {{ k_page_id }}{##}\n  {% endescape_json %}\"",
+            "\"{% escape_json %}\n  {{ k_page_id }}{##}\n  {% endescape_json %}\"",
+        ];
         yield 'a line break inside a parameter belongs to the value' => [
             "<cms:set a=\"\n<cms:pages>\n<cms:show k_page_id />\n  x</cms:pages>\" />",
             "{% set a %}{{ \"\\n\" }}{% pages %}\n{{ k_page_id }}{##}\n  x{% endpages %}{% endset %}",

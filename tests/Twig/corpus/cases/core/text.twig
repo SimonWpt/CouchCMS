@@ -3,6 +3,10 @@ EXC=[{% excerpt count=3 %}{{ body }}{% endexcerpt %}]
 EXCH=[{% excerptHTML count=4 ignore='em' %}{{ body }}{% endexcerptHTML %}]
 NL=[{% nl2br %}a
 b{% endnl2br %}]
+NLI=[{% nl2br %}
+    {{ k_page_name }}{##}
+    {{ k_page_name }}{##}
+    {% endnl2br %}]
 ENC=[{% html_encode %}<b>"x" & y</b>{% endhtml_encode %}]
 TRIM=[{% trim %}   mitte   {% endtrim %}]
 JSON=[{% escape_json %}Zeile "eins"

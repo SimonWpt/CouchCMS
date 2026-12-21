@@ -149,7 +149,7 @@ final class Converter
             }
             $page = PageFile::read($text);
             if ($page === null) {
-                $errors['page:' . $relative] = 'The file holds PHP code other than the two lines of Couch (require … cms.php, COUCH::invoke()). It was left alone.';
+                $errors['page:' . $relative] = 'The file holds PHP code inside or behind its template; only code in front of it, in the block that loads Couch, can stay in the page file. It was left alone.';
 
                 continue;
             }
@@ -253,6 +253,13 @@ final class Converter
                 static fn(Note $note): array => ['kind' => $note->kind, 'line' => $note->line > 0 ? $note->line + $offset : 0, 'message' => $note->message],
                 $printer->notes(),
             );
+            if ($kind === 'page' && $heads[$relative]->prolog !== '') {
+                $notes[] = [
+                    'kind' => Note::INFO,
+                    'line' => $heads[$relative]->prologLine,
+                    'message' => 'The PHP code in front of the template stays in the page file and runs before the Twig file is rendered.',
+                ];
+            }
             usort($notes, static fn(array $a, array $b): int => $a['line'] <=> $b['line']);
             $file = self::report($source, $kind, $shownTarget, self::CONVERTED, '', $code, $notes);
             $file['exact'] = !$exact && self::whiteSpaceCounts($kind === 'page' ? $bodies[$relative] : $legacy[$relative]);

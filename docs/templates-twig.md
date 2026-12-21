@@ -204,8 +204,10 @@ Without `--write` nothing is changed. With it:
   that files that are not converted yet keep working. A Twig file that exists is not overwritten
   (`--force` does).
 - A **page file** hands its template to `<snippets>/pages/<name>.twig` and becomes the one line that
-  renders it. The original is copied to `storage/template-backup/<date>-<time>/` first. A page file
-  with PHP code of its own, other than the two lines of Couch, is left alone and named.
+  renders it. The original is copied to `storage/template-backup/<date>-<time>/` first. PHP code of
+  the site's own in front of the template, in the block that loads Couch (a `header()` call, say),
+  stays in the page file and runs before the Twig file is rendered. A page file with PHP code inside
+  or behind its template is left alone and named.
 - An `embed` in a converted file names the Twig version of a snippet where there is one, or one is
   written in the same run; otherwise it keeps naming the legacy file, which works as well.
 
