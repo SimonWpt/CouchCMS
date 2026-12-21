@@ -836,11 +836,12 @@
         }
 
         // a variation of the get_folders_tree function above.
-        function &get_nested_pages( $tpl_id, $tpl_name, $tpl_access_level, $orderbyfield='weightx', $order='asc', $force=0 ){
+        function &get_nested_pages( $tpl_id, $tpl_name, $tpl_access_level, $orderbyfield='weightx', $order='asc', $force=0, $show_restricted=0 ){
             global $DB, $AUTH;
 
             $user_level = ( isset($AUTH->user->access_level) ) ? (int)$AUTH->user->access_level : 0;
-            $cache_key = (string)$tpl_id . ':' . (defined('K_ADMIN') ? 'admin' : (string)$user_level);
+            $check_access = ( !defined('K_ADMIN') && !$show_restricted ) ? 1 : 0;
+            $cache_key = (string)$tpl_id . ':' . ($check_access ? (string)$user_level : 'all');
 
             if( array_key_exists($cache_key, $this->cached_nested_pages) && !$force ){
                 $tree = &$this->cached_nested_pages[$cache_key];
@@ -856,7 +857,7 @@
                 $tree->set_sort( $orderbyfield, $order );
                 $tree->crumbs = null; // will be filled, if required, by calling tags e.g. 'nested_pages'.
 
-                if( !defined('K_ADMIN') && (int)$tpl_access_level > $user_level ){
+                if( $check_access && (int)$tpl_access_level > $user_level ){
                     $this->cached_nested_pages[$cache_key] = &$tree;
                     return $tree;
                 }
@@ -867,7 +868,7 @@
                 $tables = K_TBL_PAGES . " p left outer join " . K_TBL_PAGES . " p2 on p.id = p2.parent_id";
                 $sql = 'p.template_id=' . (int)$tpl_id;
                 $sql .= " AND p.parent_id=0"; //skip drafts
-                if( !defined('K_ADMIN') ){
+                if( $check_access ){
                     $sql .= ' AND p.access_level <= ' . $user_level;
                 }
                 $sql .= ' group by p.id';

@@ -19,6 +19,9 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
 - Uploads are stored as 0644/0755; the upload limit follows `php.ini`; root `.htaccess` and the Nginx
   example deny all internal directories; uploaded SVG/HTML is served sandboxed
 - `vendor/` gets a "deny all" `.htaccess` from Composer and from the installers
+- `cms:pages`, `cms:comments`, `cms:nested_pages`, `cms:menu` and the tags built on them take
+  `show_restricted='1'`: they list protected pages as well, which they leave out by default for visitors
+  without the access level (see UPGRADE.md)
 - `cms:aggregate` leaves out pages scheduled for a future date (`show_future_entries='1'` includes them)
 - The automatically created default page of a template is part of `content/` and its index right away;
   a default page with a restricted access level keeps that level after `bin/couch content:rebuild`

@@ -81,7 +81,13 @@ upgraded in place. Work on a copy of the site and keep the MySQL database until 
      size limit follows `upload_max_filesize` / `post_max_size` from `php.ini`.
    * **Repeatable regions** are limited to a number of rows only when `max_rows` is set.
    * **`cms:securefile_link`** returns a signed `couch/download.php` link.
-   * **`cms:pages` and `cms:comments`** list only pages the current visitor's access level may see.
+   * **`cms:pages`, `cms:comments`, `cms:nested_pages` and `cms:menu`** list only pages the current
+     visitor's access level may see.
+     `show_restricted='1'` lists the others as well, as CouchCMS did - for a site that keeps data in
+     protected pages, such as the target of a menu item. Every visitor sees whatever the template puts out
+     of them; opening such a page still needs the access level. `cms:related_pages`,
+     `cms:reverse_related_pages`, `cms:calendar`, `cms:nested_crumbs` and `cms:parent_nested_pages` take
+     the parameter as well; `cms:search` never finds protected pages.
 
 --------------------------------
 
