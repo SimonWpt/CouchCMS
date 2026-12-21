@@ -14,13 +14,12 @@
             <cms:editable name='absatz_text' label='Text' type='textarea' />
         </cms:tile>
         <cms:tile name='zitat' label='Zitat'>
-            <cms:editable name='zitat_text' label='Zitat' type='text' />
-            <cms:editable name='zitat_autor' label='Autor' type='text' />
+            <cms:embed 'corpus-pages/defs-zitat.html' />
         </cms:tile>
     </cms:mosaic>
     <cms:globals>
         <cms:editable name='site_claim' label='Claim' type='text'>Der Claim</cms:editable>
-        <cms:editable name='site_footer' label='Fuss' type='textarea' />
+        <cms:embed 'corpus-pages/defs-footer.html' />
     </cms:globals>
     <cms:editable name='datei' label='Datei' type='securefile' />
 </cms:template>

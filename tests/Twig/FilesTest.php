@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CouchCMS\Tests\Twig;
 
+use CouchCMS\Template\Twig\CouchExtension;
 use CouchCMS\Tests\Support\TwigTestCase;
 
 /**
@@ -167,5 +168,17 @@ final class FilesTest extends TwigTestCase
 
         // storage/ is closed to the browser by the rules WebServerConfigTest checks
         self::assertFileExists(dirname(__DIR__, 2) . '/storage/.htaccess');
+    }
+
+    public function testAChangeOfHowTagsAreCompiledReachesCachedTemplates(): void
+    {
+        // Twig rebuilds a cached template that is older than its extension: the extension counts as changed
+        // when any file of the compile-time side changed, not only its own class
+        $newest = 0;
+        foreach (glob(dirname(__DIR__, 2) . '/src/Template/Twig/*.php') ?: [] as $file) {
+            $newest = max($newest, (int) filemtime($file));
+        }
+        self::assertGreaterThan(0, $newest);
+        self::assertSame($newest, (new CouchExtension(static fn(string $name): bool => false, [], []))->getLastModified());
     }
 }

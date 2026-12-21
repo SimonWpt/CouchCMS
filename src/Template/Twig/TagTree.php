@@ -6,6 +6,7 @@ namespace CouchCMS\Template\Twig;
 
 use Twig\Node\Expression\ArrayExpression;
 use Twig\Node\Expression\ConstantExpression;
+use Twig\Node\Expression\FunctionExpression;
 use Twig\Node\Expression\Unary\SpreadUnary;
 use Twig\Node\Expression\Variable\ContextVariable;
 use Twig\Node\Node;
@@ -34,14 +35,26 @@ final class TagTree
     /**
      * The content of a tag as a list of child tags and runs of other nodes.
      *
+     * @param bool $embedsApart Give `{{ embed(…) }}` a run of its own, as `<cms:embed>` is a child of its own
+     *                          (for the tags that look for it, see NodeCompiler::EMBEDS_APART)
+     *
      * @return list<TagNode|TagFunctionExpression|list<Node>>
      */
-    public static function children(Node $body): array
+    public static function children(Node $body, bool $embedsApart = false): array
     {
         $out = [];
         $run = [];
         foreach (self::flatten($body) as $node) {
             $tag = self::asTag($node);
+            if ($tag === null && $embedsApart && self::isEmbed($node)) {
+                if ($run !== []) {
+                    $out[] = $run;
+                }
+                $out[] = [$node];
+                $run = [];
+
+                continue;
+            }
             if ($tag === null) {
                 $run[] = $node;
                 continue;
@@ -57,6 +70,17 @@ final class TagTree
         }
 
         return $out;
+    }
+
+    /** Whether the node is `{{ embed(…) }}`: the function of the extension, not a tag. */
+    public static function isEmbed(Node $node): bool
+    {
+        if (!$node instanceof PrintNode) {
+            return false;
+        }
+        $expr = $node->getNode('expr');
+
+        return $expr instanceof FunctionExpression && !$expr instanceof TagFunctionExpression && $expr->getAttribute('name') === 'embed';
     }
 
     public static function asTag(Node $node): TagNode|TagFunctionExpression|null
