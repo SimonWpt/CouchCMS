@@ -985,7 +985,8 @@
             );
 
             // create a group for 'k_pointer_link', 'k_masquerades' and 'k_strict_matching'
-            $is_pointer = isset($_POST['k_hid_'.$this->form_name]) ? $_POST['f_k_is_pointer'] : $PAGE->_fields['k_is_pointer']->get_data();
+            // (a checkbox that is not ticked is not posted)
+            $is_pointer = isset($_POST['k_hid_'.$this->form_name]) ? ( $_POST['f_k_is_pointer'] ?? '' ) : $PAGE->_fields['k_is_pointer']->get_data();
             $arr_fields[ '_pointer_fields_' ] = array(
                 'no_wrapper'=>'1',
                 'content'=>"<cms:render 'group_pointer_fields' />",

@@ -10,13 +10,17 @@
 
     if ( !defined('K_COUCH_DIR') ) die(); // cannot be loaded directly
 
-    /* A compiled piece of Twig standing where the legacy tree has text between tags. */
+    /*
+     * A compiled piece of Twig standing where the legacy tree has text between tags. Directly inside
+     * cms:tile and cms:globals {{ embed(…) }} is a piece of its own called "embed", as <cms:embed> is a child
+     * of its own: these tags run the children called "embed" to collect fields and pass over the text.
+     */
     class KTwigChunk extends KNode{
         var $twig_body;
 
-        function __construct( $body ){
-            // (a tag without a name: "each" looks for a break only behind children that are tags)
-            parent::__construct( K_NODE_TYPE_CODE, '', array(), '' );
+        function __construct( $body, $name='' ){
+            // (a code node: "each" looks for a break only behind children that are tags)
+            parent::__construct( K_NODE_TYPE_CODE, $name, array(), '' );
             $this->twig_body = $body;
         }
 
@@ -291,8 +295,8 @@
             return $node;
         }
 
-        static function chunk( $body ){
-            return new KTwigChunk( $body );
+        static function chunk( $body, $name='' ){
+            return new KTwigChunk( $body, $name );
         }
 
         static function text( $text ){

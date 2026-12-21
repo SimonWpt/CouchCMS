@@ -127,4 +127,21 @@ final class BridgeTest extends TwigTestCase
 
         self::assertSame('A=[gt] B=[no|not|zero] C=[ok|4] D=[<b>x</b>]', $this->twig('bridge/results'));
     }
+
+    public function testAMacroImportedInsideATagIsKnownBehindAnEmbeddedFile(): void
+    {
+        self::$site->write('couch/snippets/bridge/hi.twig', '{% macro hi(name) %}hi {{ name }}{% endmacro %}');
+        self::$site->write('couch/snippets/bridge/part.twig', 'PART');
+        $this->pair('bridge/import', null, "{% set things = ['x'] %}{% each things %}{% import 'bridge/hi.twig' as m %}{{ m.hi('a') }} {{ embed('bridge/part.twig') }} {{ m.hi('b') }}{% endeach %}");
+
+        self::assertSame('hi a PART hi b', $this->twig('bridge/import'));
+    }
+
+    public function testContinueInAnEmbeddedFileEndsThePassAtOnce(): void
+    {
+        self::$site->write('couch/snippets/bridge/skip.twig', 'skip {{ continue() }}');
+        $this->pair('bridge/continue', null, "{% set things = ['a', 'b', 'c'] %}{% each things as='item' %}{% cms_if item == 'b' %}{{ embed('bridge/skip.twig') }}<li>{{ item }}</li>{{ cms_else() }}[{{ item }}]{% endcms_if %}{% endeach %}");
+
+        self::assertSame('[a]skip [c]', $this->twig('bridge/continue'));
+    }
 }

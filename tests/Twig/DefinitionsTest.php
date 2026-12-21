@@ -17,6 +17,9 @@ final class DefinitionsTest extends TwigTestCase
 {
     private const array PAGES = ['legacy' => 'addons-legacy.php', 'twig' => 'addons-twig.php'];
 
+    /** @var list<string> the templates of the tiles: absatz and zitat of the legacy page, then of the Twig page */
+    private static array $tiles = [];
+
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
@@ -32,6 +35,7 @@ final class DefinitionsTest extends TwigTestCase
         $statement->execute(['%!_absatz', '%!_zitat']);
         $tiles = array_column($statement->fetchAll(), 'name');
         self::assertCount(4, $tiles, 'Each of the two pages defines two tiles');
+        self::$tiles = $tiles;
         foreach (array_values(self::PAGES) as $i => $page) {
             $seeded = self::$site->get('addons-seed.php?tpl=' . $page . '&absatz=' . $tiles[2 * $i] . '&zitat=' . $tiles[2 * $i + 1], true);
             self::assertStringNotContainsString('SEED-ERROR', $seeded->body);
@@ -72,6 +76,31 @@ final class DefinitionsTest extends TwigTestCase
         $globals = $fields(self::PAGES['legacy'] . '__globals');
         self::assertSame(['site_claim', 'site_footer'], array_column($globals, 'name'));
         self::assertSame($globals, $fields(self::PAGES['twig'] . '__globals'));
+    }
+
+    /**
+     * A tile takes the fields of a snippet it embeds, as the globals do (site_footer above): {{ embed() }}
+     * has to reach the tile as the child that <cms:embed> is, or the tile defines nothing and the next visit
+     * of a super-admin marks the fields that were there as deleted.
+     */
+    public function testATileTakesTheFieldsOfAnEmbeddedSnippet(): void
+    {
+        $fields = static function (string $template): array {
+            $statement = self::$site->pdo()->prepare('SELECT f.name, f.label, f.k_type, f.deleted FROM couch_fields f JOIN couch_templates t ON t.id = f.template_id WHERE t.name = ? ORDER BY f.name');
+            $statement->execute([$template]);
+
+            return $statement->fetchAll();
+        };
+        [, $legacyZitat, , $twigZitat] = self::$tiles;
+
+        $legacy = $fields($legacyZitat);
+        self::assertSame(['zitat_autor', 'zitat_text'], array_column($legacy, 'name'));
+        self::assertSame([0, 0], array_map('intval', array_column($legacy, 'deleted')));
+        self::assertSame($legacy, $fields($twigZitat));
+
+        // and a further visit of a super-admin keeps them
+        self::$site->visitAsAdmin(self::PAGES['twig']);
+        self::assertSame($legacy, $fields($twigZitat));
     }
 
     public function testThePagesShowTheSameContent(): void

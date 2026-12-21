@@ -100,6 +100,14 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
   parameter backup of an editable with a function, and for a logged-in user without a website who comments
 - Error messages of the template parser name the right line (the line break that is dropped behind a
   tag was not counted)
+- Twig: a tile (`{% tile %}`) or `{% globals %}` takes the fields of a snippet it embeds with `embed()`,
+  as with `<cms:embed>`. They were not defined, and the next visit of a super-admin marked the fields
+  of existing tiles as deleted. Compiled Twig templates are rebuilt when the compiler changes, not only
+  when the file does
+- Fixed PHP warnings with data from before: pages without a menu text and templates without parameters
+  (NULL after the migration from MySQL; the menu and the generator of the .htaccess file), rows of a
+  repeatable region saved before a column was added, tiles with a list view of their own, and saving a
+  page whose "points to another page" box is not ticked
 
 2.0 - (2016/m/d)
 ------------------
