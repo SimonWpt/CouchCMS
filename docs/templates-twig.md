@@ -278,8 +278,10 @@ output and what follows, the converter writes `{{ … -}}`, which removes exactl
 
 `--exact` keeps the output the same byte for byte. Use it where white space is content: mail bodies,
 CSV, JSON, `<pre>`, `<textarea>`. (The content of `send_mail` without `html='1'`, `nl2br`, `capture` and
-the like is always kept exact.) The converter then writes `{{ … }}{##}` where a line break has to go
-and the indentation behind it has to stay. The report recommends `--exact` for files that hold no HTML
+the like is always kept exact, and wrapped in `{# djlint:off #}` … `{# djlint:on #}` where it has more
+than one line.) The converter then writes `{{ … }}{##}` where a line break has to go
+and the indentation behind it has to stay, and `{# djlint:off #}` in the first line, which keeps the
+formatter away from the file (see [Formatting](#formatting)). The report recommends `--exact` for files that hold no HTML
 or hold `<pre>` / `<textarea>`. Line breaks are written the Unix way; Twig reads every kind as that.
 
 ### What changes
@@ -291,6 +293,89 @@ or hold `<pre>` / `<textarea>`. Line breaks are written the Unix way; Twig reads
 - Nothing else is meant to. The converter is tested by converting every legacy template of the
   equivalence corpus and a small site, and comparing the pages. Do the same after a run: look at the
   pages, and keep the report.
+
+## Formatting
+
+Twig files are formatted with [djLint](https://djlint.com), a Python tool that is not part of the fork
+(`pipx install djlint` or `uv tool install djlint`; tested with version 1.54). It needs to know Couch's
+block tags:
+
+```sh
+bin/couch template:format-config        # writes .djlintrc in the folder of the site
+djlint --reformat couch/snippets        # formats
+djlint --check couch/snippets           # only says what it would change; exit code 1 if there is something
+```
+
+`.djlintrc` names every block tag of the site, those of the enabled addons and of `kfunctions.php`
+included, and the files to leave alone. Run the command again after such a tag or file was added: it
+brings both lists up to date and keeps every other setting. `--indent=2` sets the width of a level;
+without it djLint takes `.editorconfig`, or 4. Commit the file, so that everybody formats alike.
+
+The settings the command starts with keep djLint from rewriting anything but white space. Leave them on:
+with its own defaults it changes `'…'` to `"…"`, and Twig reads `#{…}` in double quotes as code.
+
+**What to look at**
+
+- White space that is content: djLint indents the text inside `send_mail`, `nl2br`, `escape_json` and the
+  like as well. Put `{# djlint:off #}` in front of such a part and `{# djlint:on #}` behind it, or
+  `{# djlint:off #}` alone into the first line of a file (a text mail, CSV) and run
+  `template:format-config` again. The converter writes these comments itself. Twig drops them. `<pre>`
+  and `<textarea>` are left alone anyway.
+- Twig drops the line break behind `{% … %}`. Two lines that each hold such a tag therefore have nothing
+  between their output, but a blank once the second line is indented. This shows only between words or
+  inline elements; `{%- … %}` removes it.
+- Inside `{% if %}` djLint makes all quotes single. A text there that uses `"#{…}"` has to be put
+  together with `~` instead.
+- djLint skips folders called `build`, `dist`, `venv` and the like, also inside the snippets folder.
+
+## Editors
+
+Every editor runs the same djLint with the same `.djlintrc`, so the result does not depend on the editor.
+
+**Visual Studio Code** - *tested* (VS Code 1.151, extension djLint 2026.12.5: formatting on save gives the
+same file as the command line, and files marked with `djlint:off` stay as they are).
+Install the extensions `monosans.djlint` (brings its own djLint) and `mblode.twig-language-2` (VS Code does
+not know Twig by itself), and put this into `.vscode/settings.json`:
+
+```json
+{
+    "[twig]": {
+        "editor.defaultFormatter": "monosans.djlint",
+        "editor.formatOnSave": true
+    },
+    "djlint.useEditorIndentation": false
+}
+```
+
+Without the last line the extension indents by `editor.tabSize` and not by what `.djlintrc` says.
+
+**PhpStorm** - *not tested*. Twig highlighting comes with PhpStorm (plugin "Twig"). Install djLint and add
+a watcher under Settings | Tools | File Watchers (or the same as a tool under Tools | External Tools, to
+run it by hand):
+
+| Field | Value |
+| --- | --- |
+| File type | Twig |
+| Program | the path of `djlint` |
+| Arguments | `--reformat --quiet --warn "$FilePath$"` |
+| Output paths to refresh | `$FilePath$` |
+| Working directory | `$ProjectFileDir$` |
+
+Do not use PhpStorm's own "Reformat Code" for these files as well: it has rules of its own.
+
+**Visual Studio 2026** - *not tested*. Install djLint and add it under Tools | External Tools: command the
+path of `djlint.exe`, arguments `--reformat --quiet --warn "$(ItemPath)"`, initial directory
+`$(SolutionDir)`; save the file before running it. We do not know of Twig highlighting in Visual Studio
+itself; the extension PHP Tools by Devsense describes it. Without one, open `.twig` files with the HTML
+editor (Tools | Options | Text Editor | File Extension).
+
+**Before a commit, or in CI** - *the commands are tested*:
+
+```sh
+bin/couch template:lint && djlint --check --quiet couch/snippets
+```
+
+`template:lint` starts the site and therefore needs an installed one.
 
 ## What is not standard Twig
 

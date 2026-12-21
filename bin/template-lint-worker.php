@@ -11,7 +11,7 @@ declare(strict_types=1);
  *
  * Arguments: the names of files or folders (ending in "/"), relative to the snippets folder; none means
  * all of them.
- * "--probe" alone checks nothing and only reports the snippets folder.
+ * "--probe" alone checks nothing and only reports the snippets folder and the names of the block tags.
  * Prints one JSON document.
  */
 
@@ -58,6 +58,16 @@ if ($k_lint_probe) {
 }
 
 // a name that ends in "/" is a folder: every .twig file below it
+$k_lint_blocks = [];
+if ($k_lint_probe) {
+    $k_lint_dialect = new \CouchCMS\Template\Twig\Convert\Dialect(static fn(string $name): bool => (bool) KTwig::is_tag($name));
+    foreach (KTwig::tag_names() as $k_lint_name) {
+        if ($k_lint_dialect->isTag($k_lint_name)) {
+            // every tag has the name with the prefix, and its own unless that is a word of Twig
+            array_push($k_lint_blocks, \CouchCMS\Template\Twig\CouchExtension::PREFIX . $k_lint_name, $k_lint_dialect->block($k_lint_name));
+        }
+    }
+}
 $k_lint_names = [];
 foreach ($k_lint_given as $k_lint_name) {
     if (!str_ends_with($k_lint_name, '/')) {
@@ -98,4 +108,4 @@ while (ob_get_level() > 0) {
     ob_end_clean();
 }
 $k_lint_done = true;
-echo json_encode(['started' => true, 'root' => $k_lint_root, 'files' => count($k_lint_names), 'findings' => $k_lint_findings], JSON_INVALID_UTF8_SUBSTITUTE);
+echo json_encode(['started' => true, 'root' => $k_lint_root, 'files' => count($k_lint_names), 'findings' => $k_lint_findings, 'blocks' => array_values(array_unique($k_lint_blocks))], JSON_INVALID_UTF8_SUBSTITUTE);

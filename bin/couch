@@ -20,6 +20,7 @@ use CouchCMS\Storage\Migration\MysqlToHybridMigrator;
 use CouchCMS\Storage\Sqlite\LegacyDatabaseBridge;
 use CouchCMS\Storage\Sqlite\SqliteConnection;
 use CouchCMS\Storage\Sqlite\SqliteIndexRepository;
+use CouchCMS\Template\Twig\FormatConfig;
 use CouchCMS\Version;
 use Symfony\Component\Console\Application;
 use Symfony\Component\Console\Command\Command;
@@ -782,6 +783,29 @@ $addStorageOptions($app->register('export:static'))
         return $warnings === [] ? Command::SUCCESS : Command::FAILURE;
     });
 
+/**
+ * Starts the site in a process of its own and has it check Twig files; ['--probe'] only asks for its
+ * snippets folder and block tags. Null, or 'started' other than true: the site did not start.
+ *
+ * @param list<string> $names
+ * @return array<array-key, mixed>|null
+ */
+$askSite = static function (array $names) use ($rootDir): ?array {
+    $proc = proc_open([PHP_BINARY, $rootDir . '/bin/template-lint-worker.php', ...$names], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $rootDir);
+    if (!is_resource($proc)) {
+        return null;
+    }
+    fclose($pipes[0]);
+    $out = (string) stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($proc);
+    $result = json_decode($out, true);
+
+    return is_array($result) ? $result : ['started' => false, 'output' => trim(strip_tags($out))];
+};
+
 $app->register('template:lint')
     ->setDescription('Check Twig templates for mistakes without running them')
     ->setHelp(
@@ -792,29 +816,13 @@ $app->register('template:lint')
         . '(COUCH_CONFIG and the storage options do not apply). Exit status: 0 no findings, 1 findings, 2 the site could not be started.',
     )
     ->addArgument('files', InputArgument::IS_ARRAY, 'Twig files or folders: paths, or names relative to the snippets folder')
-    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($rootDir, $stderr): int {
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($askSite, $stderr): int {
         $err = $stderr($output);
-        $run = static function (array $names) use ($rootDir): ?array {
-            $proc = proc_open([PHP_BINARY, $rootDir . '/bin/template-lint-worker.php', ...$names], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $rootDir);
-            if (!is_resource($proc)) {
-                return null;
-            }
-            fclose($pipes[0]);
-            $out = (string) stream_get_contents($pipes[1]);
-            stream_get_contents($pipes[2]);
-            fclose($pipes[1]);
-            fclose($pipes[2]);
-            proc_close($proc);
-            $result = json_decode($out, true);
-
-            return is_array($result) ? $result : ['started' => false, 'output' => trim(strip_tags($out))];
-        };
-
         // The snippets folder is known to the site only: ask it first, then turn the given paths into names.
         $given = array_values(array_filter((array) $input->getArgument('files'), is_string(...)));
         $names = [];
         if ($given !== []) {
-            $probe = $run(['--probe']);
+            $probe = $askSite(['--probe']);
             if ($probe === null || ($probe['started'] ?? false) !== true || !is_string($probe['root'] ?? null)) {
                 $err->writeln('<error>The site could not be started.</error> ' . (is_array($probe) && is_string($probe['output'] ?? null) ? $probe['output'] : ''));
 
@@ -836,7 +844,7 @@ $app->register('template:lint')
             }
         }
 
-        $result = $run($names);
+        $result = $askSite($names);
         if ($result === null || ($result['started'] ?? false) !== true) {
             $err->writeln('<error>The site could not be started.</error> ' . (is_array($result) && is_string($result['output'] ?? null) ? $result['output'] : ''));
 
@@ -860,6 +868,78 @@ $app->register('template:lint')
             : sprintf('%d file(s) checked, %d finding(s).', $files, count($findings)));
 
         return $findings === [] ? Command::SUCCESS : Command::FAILURE;
+    });
+
+$app->register('template:format-config')
+    ->setDescription('Write the configuration of the formatter djLint for the Twig templates of this site')
+    ->setHelp(
+        "Writes .djlintrc in the folder of the site. djLint (https://djlint.com, a Python tool that is not part of CouchCMS) then formats the Twig files the same way in every editor and on the command line.\n\n"
+        . 'The file names the block tags of this site, those of the enabled addons and of kfunctions.php included, and the files djLint has to leave alone: '
+        . "those whose first line is {# djlint:off #}, which is what template:convert --exact writes.\n\n"
+        . 'Run it again after a tag or such a file was added: both lists are brought up to date and every other setting is kept. '
+        . 'Exit status: 0 done, 1 the file could not be read or written, 2 the site could not be started.',
+    )
+    ->addOption('indent', null, InputOption::VALUE_REQUIRED, 'Blanks per level. Without it djLint takes what .djlintrc or .editorconfig says, or else 4.')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($askSite, $rootDir, $stderr): int {
+        $err = $stderr($output);
+        $indent = $input->getOption('indent');
+        if ($indent !== null && (!is_string($indent) || preg_match('/^[1-9]$|^1[0-6]$/', $indent) !== 1)) {
+            $err->writeln('<error>--indent takes a number from 1 to 16.</error>');
+
+            return Command::FAILURE;
+        }
+        $site = $askSite(['--probe']);
+        if ($site === null || ($site['started'] ?? false) !== true || !is_string($site['root'] ?? null) || !is_array($site['blocks'] ?? null)) {
+            $err->writeln('<error>The site could not be started.</error> ' . (is_array($site) && is_string($site['output'] ?? null) ? $site['output'] : ''));
+
+            return 2;
+        }
+
+        $root = str_replace('\\', '/', $rootDir) . '/';
+        $snippets = rtrim($site['root'], '/') . '/';
+        if (!str_starts_with($snippets, $root)) {
+            $err->writeln(sprintf('<error>The snippets folder (%s) is not inside the folder of the site: djLint would not find the configuration.</error>', $snippets));
+
+            return Command::FAILURE;
+        }
+        $off = [];
+        if (is_dir($snippets)) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($snippets, FilesystemIterator::SKIP_DOTS)) as $file) {
+                if ($file instanceof SplFileInfo && $file->isFile() && str_ends_with($file->getFilename(), '.twig') && FormatConfig::isOff((string) file_get_contents($file->getPathname()))) {
+                    $off[] = substr(str_replace('\\', '/', $file->getPathname()), strlen($root));
+                }
+            }
+        }
+
+        $path = $root . '.djlintrc';
+        $present = is_file($path) ? file_get_contents($path) : null;
+        if ($present === false) {
+            $err->writeln('<error>.djlintrc cannot be read.</error>');
+
+            return Command::FAILURE;
+        }
+        $blocks = array_values(array_filter($site['blocks'], is_string(...)));
+        try {
+            $config = FormatConfig::build($present, $blocks, $off, $indent === null ? null : (int) $indent);
+        } catch (JsonException $e) {
+            $err->writeln(sprintf('<error>.djlintrc is not valid JSON (%s). It was left alone.</error>', $e->getMessage()));
+
+            return Command::FAILURE;
+        }
+        if ($config !== $present && @file_put_contents($path, $config) !== strlen($config)) {
+            $err->writeln('<error>.djlintrc could not be written.</error>');
+
+            return Command::FAILURE;
+        }
+        $output->writeln(sprintf('<info>.djlintrc %s:</info> %d names of block tags, %d file(s) to leave alone.', $config === $present ? 'is up to date' : 'written', count($blocks), count($off)));
+        foreach (['djlint.toml', '.djlint.toml'] as $other) {
+            if (is_file($root . $other)) {
+                $err->writeln(sprintf('<comment>%s is there as well: djLint reads that file and not .djlintrc.</comment>', $other));
+            }
+        }
+        $output->writeln('Format the templates with: djlint --reformat ' . rtrim(substr($snippets, strlen($root)), '/'), OutputInterface::OUTPUT_RAW);
+
+        return Command::SUCCESS;
     });
 
 $app->register('template:convert')

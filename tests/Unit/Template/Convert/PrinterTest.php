@@ -150,12 +150,12 @@ final class PrinterTest extends TestCase
         ];
         yield 'inside nl2br every line break counts: it would become <br />' => [
             "<p>\n  <cms:nl2br>\n    <cms:show k_page_id />\n  </cms:nl2br>\n</p>",
-            "<p>\n  {% nl2br %}\n    {{ k_page_id }}{##}\n  {% endnl2br %}\n</p>",
+            "<p>\n  {# djlint:off #}{% nl2br %}\n    {{ k_page_id }}{##}\n  {% endnl2br %}\n{# djlint:on #}\n</p>",
             "<p>\n  {% nl2br %}\n    {{ k_page_id }}{##}\n  {% endnl2br %}\n</p>",
         ];
         yield 'inside escape_json every line break counts: it would end up in the string' => [
             "\"<cms:escape_json>\n  <cms:show k_page_id />\n  </cms:escape_json>\"",
-            "\"{% escape_json %}\n  {{ k_page_id }}{##}\n  {% endescape_json %}\"",
+            "\"{# djlint:off #}{% escape_json %}\n  {{ k_page_id }}{##}\n  {% endescape_json %}\n{# djlint:on #}\"",
             "\"{% escape_json %}\n  {{ k_page_id }}{##}\n  {% endescape_json %}\"",
         ];
         yield 'a line break inside a parameter belongs to the value, but not at its ends' => [
@@ -170,6 +170,29 @@ final class PrinterTest extends TestCase
     {
         self::assertSame($default, self::convert($legacy)[0]);
         self::assertSame($exact, self::convert($legacy, exact: true)[0]);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function guarded(): iterable
+    {
+        yield 'one line needs no guard' => ['<cms:nl2br>a b</cms:nl2br>', '{% nl2br %}a b{% endnl2br %}'];
+        yield 'a text mail' => [
+            "<cms:send_mail to='a'>\nHello\n<cms:alt_body>\nx\n</cms:alt_body></cms:send_mail>\n",
+            "{# djlint:off #}{% send_mail to='a' %}\nHello\n{% alt_body %}\nx\n{% endalt_body %}{% endsend_mail %}\n{# djlint:on #}\n",
+        ];
+        yield 'an HTML mail is markup, its text version is not' => [
+            "<cms:send_mail to='a' html='1'><b>\nHello</b><cms:alt_body>\nx</cms:alt_body></cms:send_mail>",
+            "{% send_mail to='a', html=1 %}<b>\nHello</b>{# djlint:off #}{% alt_body %}\nx{% endalt_body %}\n{# djlint:on #}{% endsend_mail %}",
+        ];
+        yield 'captured text' => ["<cms:capture into='x'>\na\nb</cms:capture>", "{# djlint:off #}{% capture into='x' %}\na\nb{% endcapture %}\n{# djlint:on #}"];
+        yield 'captured markup' => ["<cms:capture into='x'>\n<b>a</b>\n</cms:capture>", "{% capture into='x' %}\n<b>a</b>\n{% endcapture %}"];
+    }
+
+    #[DataProvider('guarded')]
+    public function testTextWhoseWhiteSpaceCountsIsKeptFromTheFormatter(string $legacy, string $twig): void
+    {
+        self::assertSame($twig, self::convert($legacy)[0]);
+        self::assertStringNotContainsString('djlint', self::convert($legacy, exact: true)[0], 'With --exact the whole file is marked');
     }
 
     public function testNotesSayWhatTheAuthorShouldLookAt(): void

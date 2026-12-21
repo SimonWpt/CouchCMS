@@ -221,10 +221,11 @@ final class ConverterTest extends TestCase
         self::assertSame('{{ list_title|raw }}', $this->get('couch/snippets/x/show.twig'));
 
         $report = $this->converter()->run([$this->dir . '/couch/snippets/x/show.html'], true, true, true, true);
-        self::assertSame(['written', '{{ list_title|raw }}'], [$report['files'][0]['status'], $report['files'][0]['twig']]);
+        // (--exact marks the file for the formatter; Twig drops the comment with its line break)
+        self::assertSame(['written', "{# djlint:off #}\n{{ list_title|raw }}"], [$report['files'][0]['status'], $report['files'][0]['twig']]);
 
         $this->converter()->run([$this->dir . '/couch/snippets/x'], true, true, true, true);
-        self::assertSame("{% set list_title = 'Hello' %}{{ embed('x/show.twig') }}", $this->get('couch/snippets/x/set.twig'));
+        self::assertSame("{# djlint:off #}\n{% set list_title = 'Hello' %}{{ embed('x/show.twig') }}", $this->get('couch/snippets/x/set.twig'));
     }
 
     public function testNamesThatCouchOrTheCodeOfTheSiteUsesStay(): void
