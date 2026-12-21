@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CouchCMS\Template\Twig\Convert;
 
+use CouchCMS\Template\Twig\FormatConfig;
+
 /**
  * Writes a legacy template, as the legacy parser read it, in Twig.
  *
@@ -40,6 +42,12 @@ final class Printer
      */
     private const array EXACT_CONTENT = ['nl2br', 'escape_json', 'addslashes', 'html_encode', 'capture', 'send_mail', 'alt_body'];
 
+    /**
+     * Of these, the ones a formatter must not indent the content of: it would show in a mail, a string of
+     * JavaScript and the like. (`capture` holds markup as a rule and is looked at.)
+     */
+    private const array GUARDED = ['nl2br', 'escape_json', 'addslashes', 'html_encode', 'send_mail', 'alt_body'];
+
     /** The tags of SCOPES that run their content once. */
     private const array RUN_ONCE = [
         'test', 'hide', 'link', 'form', 'paypal_processor', 'capture', 'do_shortcodes', 'config_list_view', 'config_form_view',
@@ -62,6 +70,9 @@ final class Printer
 
     /** Inside the function of a conditional field: the admin panel reads its conditions as Couch tags. */
     private int $stored = 0;
+
+    /** Inside a tag that is kept from the formatter as a whole */
+    private bool $guarded = false;
 
     /** @var list<array<string, int>> One entry per enclosing tag with a scope: what was set in it, and where */
     private array $frames = [];
@@ -260,10 +271,29 @@ final class Printer
         $arguments ??= $this->arguments($tag, $hoists, true) ?? '';
         $name = $this->dialect->block($tag->name);
 
-        return [
-            $hoists->code . '{% ' . $name . ($arguments !== '' ? ' ' . $arguments : '') . ' %}' . $this->inside($tag, $exact) . '{% end' . $name . ' %}',
-            Out::BLOCK,
-        ];
+        $guarded = $this->guarded;
+        $guards = !$this->exact && !$guarded && in_array($tag->name, self::GUARDED, true) && !self::isHtmlMail($tag);
+        $this->guarded = $guarded || $guards;
+        try {
+            $inside = $this->inside($tag, $exact);
+        } finally {
+            $this->guarded = $guarded;
+        }
+        if ($tag->name === 'capture' && !$this->exact && !$guarded) {
+            $guards = preg_match('~<[A-Za-z!/]~', $inside) !== 1 && !str_contains($inside, FormatConfig::OFF);
+        }
+        $code = '{% ' . $name . ($arguments !== '' ? ' ' . $arguments : '') . ' %}' . $inside . '{% end' . $name . ' %}';
+        if ($guards && str_contains($inside, "\n")) {
+            // (Twig drops the line break behind the end tag, and behind the comment the one that was there)
+            $code = FormatConfig::OFF . $code . "\n" . FormatConfig::ON;
+        }
+
+        return [$hoists->code . $code, Out::BLOCK];
+    }
+
+    private static function isHtmlMail(Tag $tag): bool
+    {
+        return $tag->name === 'send_mail' && trim($tag->param('html')->value ?? '') === '1';
     }
 
     /**
@@ -296,8 +326,7 @@ final class Printer
 
     private function inside(Tag $tag, bool $exact): string
     {
-        $html = $tag->name === 'send_mail' ? $tag->param('html') : null;
-        $exact = $exact || (in_array($tag->name, self::EXACT_CONTENT, true) && ($html === null || trim($html->value) !== '1'));
+        $exact = $exact || (in_array($tag->name, self::EXACT_CONTENT, true) && !self::isHtmlMail($tag));
         $branches = $this->branches;
         $stores = $tag->name === 'func' && $tag->param('_into') !== null;
         $scoped = in_array($tag->name, self::SCOPES, true);

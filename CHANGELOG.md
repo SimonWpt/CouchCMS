@@ -92,6 +92,9 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
     as a `header()` call, stays; the original goes to `storage/template-backup/`), and a report names
     what to look at. What cannot be written in Twig with the same result stays legacy code or is named in
     the report
+  * `bin/couch template:format-config` writes the configuration (`.djlintrc`) with which the formatter
+    djLint knows Couch's tags, those of addons included; `template:convert` marks what a formatter must
+    not touch with `{# djlint:off #}`. Setup of the editors: `docs/templates-twig.md`
 - `embed()` in a Twig file takes parameters of any name; a parameter called `file` ended the page with an
   error
 - Richtext fields of extended folders and extended comments are marked as HTML: Twig files put them out as

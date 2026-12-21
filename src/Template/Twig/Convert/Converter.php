@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CouchCMS\Template\Twig\Convert;
 
 use Closure;
+use CouchCMS\Template\Twig\FormatConfig;
 use FilesystemIterator;
 use RecursiveCallbackFilterIterator;
 use RecursiveDirectoryIterator;
@@ -292,7 +293,8 @@ final class Converter
                     continue;
                 }
                 $printer = new Printer($this->dialect, $site, 'tmp_' . trim((string) preg_replace('/[^A-Za-z0-9]+/', '_', substr($target, 0, -5)), '_') . '_', $exact, $raw);
-                $twig = $printer->print($trees[$key]);
+                // (--exact: white space is content, so the formatter has to leave the file alone)
+                $twig = ($exact ? FormatConfig::OFF . "\n" : '') . $printer->print($trees[$key]);
                 $refused = $this->check !== null ? ($this->check)($twig, $target) : null;
                 if ($refused !== null) {
                     // nothing may name the Twig file that will not be there: all over again without this one

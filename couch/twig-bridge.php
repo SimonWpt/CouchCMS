@@ -104,6 +104,19 @@
             return method_exists( $TAGS, $name ) || array_key_exists( $name, $FUNCS->tags );
         }
 
+        // every name is_tag() knows
+        static function tag_names(){
+            global $TAGS, $FUNCS;
+
+            $names = array_keys( $FUNCS->tags );
+            foreach( get_class_methods($TAGS) as $method ){
+                $name = ( strpos($method, 'k_')===0 ) ? substr( $method, 2 ) : '';
+                $names[] = in_array( $name, self::$prefixed_tags, true ) ? $name : $method;
+            }
+
+            return array_values( array_unique(array_filter($names, array('KTwig', 'is_tag'))) );
+        }
+
         static function snippets_dir(){
             return defined('K_SNIPPETS_DIR') ? K_SITE_DIR . K_SNIPPETS_DIR . '/' : K_COUCH_DIR . 'snippets/';
         }
