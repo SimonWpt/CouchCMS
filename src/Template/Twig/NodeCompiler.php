@@ -16,6 +16,13 @@ final class NodeCompiler
 {
     private const string USE = 'use (&$context, $macros, $blocks)';
 
+    /**
+     * Tags that run only their children with certain names to collect the fields they define. For them
+     * `{{ embed(…) }}` is a child called "embed". In every other tag it stays in the code around it, which
+     * shares imported macros and ends as a whole at break() and continue().
+     */
+    private const array EMBEDS_APART = ['tile', 'globals'];
+
     private static int $counter = 0;
 
     public static function tag(Compiler $c, TagNode|TagFunctionExpression $tag): void
@@ -55,7 +62,8 @@ final class NodeCompiler
         $c->raw('], [');
 
         if ($tag instanceof TagNode) {
-            foreach (TagTree::children($tag->getNode('body'), true) as $child) {
+            $embedsApart = in_array($tag->couchName(), self::EMBEDS_APART, true);
+            foreach (TagTree::children($tag->getNode('body'), $embedsApart) as $child) {
                 if (is_array($child)) {
                     $text = self::plainText($child);
                     if (count($child) === 1 && $child[0] instanceof PartNode) {
@@ -67,8 +75,7 @@ final class NodeCompiler
                         foreach ($child as $node) {
                             $c->subcompile($node);
                         }
-                        // (cms:tile and cms:globals run the children called "embed" to collect the fields they define)
-                        $c->write("yield '';\n")->outdent()->write(count($child) === 1 && TagTree::isEmbed($child[0]) ? "}, 'embed')" : '})');
+                        $c->write("yield '';\n")->outdent()->write($embedsApart && count($child) === 1 && TagTree::isEmbed($child[0]) ? "}, 'embed')" : '})');
                     }
                 } else {
                     self::tag($c, $child);

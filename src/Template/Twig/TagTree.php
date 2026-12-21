@@ -36,7 +36,7 @@ final class TagTree
      * The content of a tag as a list of child tags and runs of other nodes.
      *
      * @param bool $embedsApart Give `{{ embed(…) }}` a run of its own, as `<cms:embed>` is a child of its own
-     *                          (when the code of the tag is written; StoredPartsVisitor keeps it in its run)
+     *                          (for the tags that look for it, see NodeCompiler::EMBEDS_APART)
      *
      * @return list<TagNode|TagFunctionExpression|list<Node>>
      */
