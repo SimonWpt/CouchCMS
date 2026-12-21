@@ -1,0 +1,17 @@
+<cms:set a='5' /><cms:set b='' />
+IF=[<cms:if a gt '3' && b==''>both<cms:else />not</cms:if>|<cms:if a=='1'>one<cms:else_if a=='5' />five<cms:else />other</cms:if>|<cms:if a=='1'>one<cms:else_if a=='5' />five<cms:else />other</cms:if>|<cms:if "<cms:exists nix />">yes<cms:else />no</cms:if>|<cms:if a lt '3' || (a ge '5' && b ne 'x')>grouped</cms:if>]
+EX=[<cms:exists a /><cms:exists nix />] TAG=[<cms:tag_exists 'pages' /><cms:tag_exists 'nope' />]
+PAGE=[<cms:page_exists 'dackel' masterpage='corpus.php' /><cms:page_exists 'nope' masterpage='corpus.php' />]
+FOLDER=[<cms:folder_exists 'hunde' masterpage='corpus.php' /><cms:folder_exists 'nope' masterpage='corpus.php' />]
+AJAX=[<cms:is_ajax />] GPC=[<cms:gpc 'x' method='get' />|<cms:gpc 'name' method='get' />]
+<cms:func 'greet' who='Welt'>Hallo <cms:show who />!</cms:func>
+CALL=[<cms:call 'greet' />|<cms:call 'greet' who='Du' />|<cms:call 'greet' 'Ihr' />] FE=[<cms:func_exists 'greet' /><cms:func_exists 'nope' />]
+DATE=[<cms:date '2026-03-04 05:06:07' format='d.m.Y H:i' />|<cms:calc_date '2026-03-04' '+1 week' />]
+GET=[<cms:get 'a' />|<cms:get 'nix' default='leer' />]<cms:put 'p' value='gesetzt' scope='global' /> PUT=[<cms:show p />]
+SCOPE=[<cms:repeat '1'><cms:set inner='x' /><cms:set outer='y' 'global' /></cms:repeat><cms:show inner />|<cms:show outer />]
+LOC=[<cms:localize 'prev' />] LINK=[<cms:link 'corpus.php' />|<cms:link masterpage='corpus.php' page='dackel' />|<cms:add_querystring "<cms:link 'corpus.php' />" 'a=1&b=2' />]
+VAL=[<cms:validate 'abc' validator='alpha' />|<cms:validate 'ab1' validator='alpha' />]
+TEST=[<cms:test ignore='0'>getestet</cms:test>]
+SHORT=[<cms:do_shortcodes>kein [code] hier</cms:do_shortcodes>]
+INFO=<cms:show_info heading='Hinweis'>Text der Info</cms:show_info><cms:show_error>Fehler</cms:show_error><cms:show_success>Gut</cms:show_success><cms:show_warning>Achtung</cms:show_warning>
+SHOW=[<cms:repeat '1'><cms:set a='lokal' /><cms:show a />|<cms:show a 'global' />|<cms:get 'a' scope='global' /></cms:repeat>]

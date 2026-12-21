@@ -1,0 +1,4 @@
+FIELDS=[{% db_fields masterpage='corpus.php', page_name='dackel', names='intro,price', skip_system=1 %}{{ k_field_name }}={{ k_field_type }}:{{ k_field_value }};{% enddb_fields %}]
+TRANS=[{{ db_begin_trans() }}{% db_persist _masterpage='corpus.php', _mode='edit', _page_id=pages(masterpage='corpus.php', page_name='farn', ids_only=1), _invalidate_cache=0, price=16 %}{% if k_error %}FEHLER {{ k_error }}{% else %}gespeichert{% endif %}{% enddb_persist %}{{ db_rollback_trans(force=1) }}|{{ get_field('price', masterpage='corpus.php', page='farn') }}]
+BAD=[{% db_persist _masterpage='products.php', _mode='edit', _page_id=pages(masterpage='products.php', page_name='karte', ids_only=1), _invalidate_cache=0, pp_price='minus' %}{% if k_error %}FEHLER {% each k_error %}{{ item }};{% endeach %}{% endif %}{% enddb_persist %}]
+NONCE=[{% if create_nonce('x') %}nonce{% endif %}]

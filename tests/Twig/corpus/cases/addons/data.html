@@ -1,0 +1,4 @@
+FIELDS=[<cms:db_fields masterpage='corpus.php' page_name='dackel' names='intro,price' skip_system='1'><cms:show k_field_name />=<cms:show k_field_type />:<cms:show k_field_value />;</cms:db_fields>]
+TRANS=[<cms:db_begin_trans /><cms:db_persist _masterpage='corpus.php' _mode='edit' _page_id="<cms:pages masterpage='corpus.php' page_name='farn' ids_only='1' />" _invalidate_cache='0' price='16'><cms:if k_error>FEHLER <cms:show k_error /><cms:else />gespeichert</cms:if></cms:db_persist><cms:db_rollback_trans force='1' />|<cms:get_field 'price' masterpage='corpus.php' page='farn' />]
+BAD=[<cms:db_persist _masterpage='products.php' _mode='edit' _page_id="<cms:pages masterpage='products.php' page_name='karte' ids_only='1' />" _invalidate_cache='0' pp_price='minus'><cms:if k_error>FEHLER <cms:each k_error><cms:show item />;</cms:each></cms:if></cms:db_persist>]
+NONCE=[<cms:if "<cms:create_nonce 'x' />">nonce</cms:if>]

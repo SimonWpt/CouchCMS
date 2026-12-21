@@ -213,6 +213,7 @@
                             $c = &$cells[$y];
                             $c->store_data_from_saved( $data[$x+$offset][$c->name] );
                             $CTX->set( $c->name, $c->get_data( 1 ) );
+                            if( $c->k_type=='richtext' || $c->k_type=='nicedit' ) $CTX->mark_markup( $c->name );
                             unset( $c );
                         }
                         $CTX->set( 'k_count', $x + $startcount );

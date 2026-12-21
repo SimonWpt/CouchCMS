@@ -382,6 +382,59 @@
             return $null;
         }
 
+        /*
+         * Twig templates. What the author sets is valid until the end of the request: the value goes into
+         * the root scope. If an enclosing tag currently provides a variable of that name, the value replaces
+         * it there as well, so that reading after writing returns what was written.
+         */
+        function set_from_twig( $varname, $value, $is_markup=0 ){
+            $dot = strpos( $varname, '.' );
+            $base = ( $dot===false ) ? $varname : trim( substr($varname, 0, $dot) );
+
+            // the nearest scope below the root that provides the name at the moment
+            $at = 0;
+            for( $x=count($this->ctx)-1; $x>=1; $x-- ){
+                if( isset($this->ctx[$x]['_scope_']) && isset($this->ctx[$x]['_scope_'][$base]) ){ $at = $x; break; }
+            }
+
+            if( $dot!==false ){
+                // a part of an array ("item.title"): written where the array lives
+                $this->set( $varname, $value, $at ? 'parent' : 'global' );
+                return;
+            }
+
+            $this->set( $varname, $value, 'global' );
+            if( $at ){ $this->set( $varname, $value, 'parent' ); }
+
+            foreach( array_unique(array(0, $at)) as $x ){
+                if( $is_markup ){ $this->ctx[$x]['_markup_'][$varname] = $this->ctx[$x]['_scope_'][$varname]; }
+                else{ unset( $this->ctx[$x]['_markup_'][$varname] ); }
+            }
+        }
+
+        /*
+         * Marks the current value of a variable as HTML that is meant to be output as it is (a richtext
+         * field, the messages of a form). Twig templates escape everything else. The mark belongs to this
+         * value: once the variable holds something else it is gone.
+         */
+        function mark_markup( $varname ){
+            for( $x=count($this->ctx)-1; $x>=0; $x-- ){
+                if( isset($this->ctx[$x]['_scope_']) && isset($this->ctx[$x]['_scope_'][$varname]) ){
+                    $this->ctx[$x]['_markup_'][$varname] = $this->ctx[$x]['_scope_'][$varname];
+                    return;
+                }
+            }
+        }
+
+        function is_markup( $varname ){
+            for( $x=count($this->ctx)-1; $x>=0; $x-- ){
+                if( isset($this->ctx[$x]['_scope_']) && isset($this->ctx[$x]['_scope_'][$varname]) ){
+                    return isset( $this->ctx[$x]['_markup_'][$varname] ) && $this->ctx[$x]['_markup_'][$varname]===$this->ctx[$x]['_scope_'][$varname];
+                }
+            }
+            return false;
+        }
+
         function set_zebra( $varname, $value ){
             for( $x=count($this->ctx)-1; $x>=0; $x-- ){
                 if( isset($this->ctx[$x]['_zebra_']) ){

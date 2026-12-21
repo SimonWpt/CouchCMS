@@ -1,0 +1,10 @@
+{% pages masterpage='corpus.php', page_name='dackel' %}{% send_mail from='a@example.org', to='b@example.org', subject='Neu: ' ~ k_page_title %}Hallo,
+
+  Seite:   {{ k_page_title }} ({{ k_page_name }})
+  Preis:   {{ price }} EUR
+  Notiz:   {{ intro }}{% show_repeatable 'rows' %}
+  - {{ label }}: {{ amount }};
+{% endshow_repeatable %}
+
+Gruss & Dank
+{% endsend_mail %}{% endpages %}{{ last_mail() -}}

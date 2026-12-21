@@ -1,0 +1,6 @@
+<pre>
+<cms:pages masterpage='corpus.php' orderby='page_name' order='asc' stop_before='2026-12-01'>
+    <cms:show k_count />. <cms:show k_page_title />:
+        <cms:if price gt '20'>teuer<cms:else />billig</cms:if> (<cms:show price />)
+</cms:pages>
+</pre>

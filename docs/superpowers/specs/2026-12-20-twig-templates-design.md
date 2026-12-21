@@ -364,3 +364,20 @@ Each stage is mergeable on its own.
   (visible) or lets text through unescaped (not visible). The escaping tests have to cover both.
 - Twig's own `include`, `for` and macros keep Twig's rules for Twig-local variables. The
   documentation has to state plainly which variables live where.
+
+### Found while building stage 1
+
+- The reference mechanism for stored content holds: the admin panel needed no change. A function for
+  a conditional field (`func` with `_into`) is a third storing tag. Because the admin panel translates
+  such a function to JavaScript from the parameter list of `if`, a simple condition inside it
+  (comparisons joined by `and` / `or`) is stored in the legacy shape; anything else runs on the server
+  only, as a legacy condition made of tags does.
+- Parent tags that rewrite the parameters of their children (a group, a grid row, the globals, a
+  mosaic) work when the children stand directly inside them. The bridge keeps rewritten parameters
+  instead of building them again. The rule "direct children" is documented.
+- `break` / `continue` are noticed by `each` only behind a child that is a tag. A stretch of Twig
+  between Couch tags therefore counts as one, and stops itself once the signal is set.
+- The legacy parser drops the line break behind every tag, Twig only behind `{% … %}`. Twig has no
+  switch for "exactly one line break", so the converter (stage 2) cannot always keep white space
+  byte for byte with `-}}` alone; it has to join lines where that matters.
+- Twig filters see stored entities (`&amp;`), because Couch stores filtered text that way.

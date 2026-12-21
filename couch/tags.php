@@ -73,7 +73,7 @@
                     $html .= '<UL>';
                     foreach( $CTX->ctx[$x]['_scope_'] as $k=>$v ){
                         $html .= '<LI>';
-                        $html .= '<b>'.$k.': </b>'.$v;
+                        $html .= '<b>'.$k.': </b>'.( (is_array($v) || is_object($v)) ? '('.gettype($v).')' : $v ); // (cms:dump_all shows what is inside)
                         $html .= '</LI>';
                     }
                     $html .= '</UL>';
@@ -98,7 +98,7 @@
                     $html .= '<UL>';
                     foreach( $CTX->ctx[$x]['_scope_'] as $k=>$v ){
                         $html .= '<LI>';
-                        $html .= '<b>'.$k.': </b>'.$v;
+                        $html .= '<b>'.$k.': </b>'.( (is_array($v) || is_object($v)) ? '('.gettype($v).')' : $v ); // (cms:dump_all shows what is inside)
                         $html .= '</LI>';
                     }
                     $html .= '</UL>';
@@ -329,6 +329,7 @@
                 }
 
                 if( $pg->error ) return;
+                $data = ''; // (a field that does not exist, or not yet)
                 if( isset($pg->_fields[$var]) ){
                     $data = $pg->_fields[$var]->get_data( 1 );
                 }
@@ -431,6 +432,8 @@
 
             $as = trim( $as ); if( $as=='' ){ $as='item'; }
             $key = trim( $key ); if( $key=='' ){ $key='key'; }
+            // the parts of a value that is marked as HTML (the messages in k_error) are HTML as well
+            $markup = ( isset($node->attributes[0]) && $node->attributes[0]['value_type']==K_VAL_TYPE_VARIABLE && $CTX->is_markup($node->attributes[0]['value']) );
             $startcount = $FUNCS->is_int( $startcount ) ? intval( $startcount ) : 1;
             $token = trim( $token );
             $is_json = ( $is_json==1 ) ? 1 : 0;
@@ -484,9 +487,11 @@
                         $CTX->set( $key, $x );
                         if( $use_preg ){
                             $CTX->set( $as, str_replace( '\\'.$sep, $sep, $arr_vars[$x] ) ); //unescape separator
+                            if( $markup ) $CTX->mark_markup( $as );
                         }
                         else{
                             $CTX->set( $as, $arr_vars[$x] );
+                            if( $markup ) $CTX->mark_markup( $as );
                         }
 
                         // setup a way for the child nodes to signal 'break' or 'continue'
@@ -521,6 +526,7 @@
                     $CTX->set( 'k_last_item', ($count==$cnt_arr-1) ? '1' : '0' );
                     $CTX->set( $key, $k );
                     $CTX->set( $as, $v );
+                    if( $markup && is_string($v) ) $CTX->mark_markup( $as );
 
                     // setup a way for the child nodes to signal 'break' or 'continue'
                     $arr_config = array( 'break'=>0, 'continue'=>0 );
@@ -602,6 +608,7 @@
                     }
 
                     $CTX->set( 'k_content', $_content );
+                    $CTX->mark_markup( 'k_content' ); // the rendered content of the tag-pair
                 }
 
                 // set any passed params into Context
@@ -1477,6 +1484,7 @@
             // Save a backup of all the parameters used to create this field.
             $tag = '<cms:editable';
             foreach( $params as $p ){
+                if( is_array($p['rhs']) ) continue; // (the function of a conditional field: not text)
                 $tag .= "\r\n" . $p['lhs'] . $p['op'] . '\'' . str_replace("'", "\'", $p['rhs']) . '\'';
             }
             $tag .= '/>';
@@ -3027,6 +3035,7 @@
                         $CTX->set( 'k_comment_author_ip_addr', $rec['ip_addr'] );
                         $CTX->set( 'k_comment_date', $rec['date'] );
                         $CTX->set( 'k_comment', $rec['data'] );
+                        $CTX->mark_markup( 'k_comment' ); // HTML by design: the tags a comment may use, filtered when it was posted
                         $CTX->set( 'k_comment_anchor', "comment-" . $rec['id'] ); //anchor name
                         $CTX->set( 'k_comment_approved', ( $rec['approved'] ) ? '1' : '0' );
 
@@ -3069,10 +3078,12 @@
                                 $hilited = $pg->tpl_title ? $pg->tpl_title : $pg->tpl_name;
                             }
                             $CTX->set( 'k_search_title', $hilited );
+                            $CTX->mark_markup( 'k_search_title' ); // hits are wrapped in <b>
                             $CTX->set( 'k_search_content', $rec['content'] ); //entire content searched
 
                             $hilited = $FUNCS->hilite_search_terms( $keywords, $rec['content'] );
                             $CTX->set( 'k_search_excerpt', $hilited ); //hilighted excerpt of searched content
+                            $CTX->mark_markup( 'k_search_excerpt' );
                         }
                     }
 
@@ -5718,6 +5729,7 @@ FORM;
                                 $sep = $separator;
                             }
                             $CTX->set( 'k_error', $str_err );
+                            $CTX->mark_markup( 'k_error' ); // "<b>field:</b> message"
                             $CTX->set( 'k_error_count', count($errors) );
                         }
                         else{
@@ -5756,6 +5768,7 @@ FORM;
                                 $sep = $separator;
                             }
                             $CTX->set( 'k_error', $str_err );
+                            $CTX->mark_markup( 'k_error' );
                             $CTX->set( 'k_error_count', count($refresh_errors) );
                         }
                     }

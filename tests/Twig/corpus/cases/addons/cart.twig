@@ -1,0 +1,16 @@
+{% pages masterpage='products.php', page_name='tasse' %}
+{% pp_product_form class='cart' %}
+{% pp_product_options %}OPT {{ option_name }}: {{ pp_option_values() }}{% endpp_product_options %}
+<input type='submit' value='Kaufen' />
+{% endpp_product_form %}
+ADD=[{{ pp_add_item_link() }}]
+{% endpages %}
+CART=[{{ pp_count_items() }}|{{ pp_count_unique_items() }}|{{ pp_count_shippable_items() }}|{{ pp_sub_total() }}|{{ pp_total() }}|{{ pp_currency_symbol() }}|{{ pp_discount() }}|{{ pp_sub_total_discounted() }}|{{ pp_taxes() }}|{{ pp_shipping() }}]
+LINKS=[{{ pp_cart_link() }}|{{ pp_checkout_link() }}|{{ pp_empty_cart_link() }}]
+CONF=[{{ pp_config('currency') }}|{{ pp_custom_var('nix') }}]
+{% pp_cart_form class='cartform' %}
+{% pp_cart_items %}ITEM {{ title }} x{{ quantity }} je {{ price }} ({{ pp_selected_options(separator=', ') }}) UPD={{ pp_update_item_link(quantity=2)|raw }} DEL={{ pp_remove_item_link()|raw }};
+{% endpp_cart_items %}
+{% endpp_cart_form %}
+{{ pp_refresh_cart() }}
+PAYPAL={% pages masterpage='products.php', page_name='karte' %}{{ paypal_button() }}{% endpages %}

@@ -21,7 +21,8 @@
         "phpmailer/phpmailer": "^7.4",
         "psr/container": "^2.0",
         "psr/log": "^3.0",
-        "symfony/console": "^7.2"
+        "symfony/console": "^7.2",
+        "twig/twig": "^3.32"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3.65",

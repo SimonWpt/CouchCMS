@@ -3,10 +3,14 @@ parameters:
     paths:
         - src
         - tests
+    excludePaths:
+        # page files of the test site for the Twig corpus: Couch templates, not PHP code
+        - tests/Twig/corpus/site
     scanFiles:
         - couch/parser/parser.php
         - couch/parser/HTMLParser.php
         - couch/route.php
         - couch/tags.php
+        - couch/twig-bridge.php
     treatPhpDocTypesAsCertain: false
     tmpDir: /tmp/phpstan-couchcms

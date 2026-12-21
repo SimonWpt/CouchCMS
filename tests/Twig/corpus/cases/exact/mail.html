@@ -1,0 +1,11 @@
+<cms:pages masterpage='corpus.php' page_name='dackel'><cms:send_mail from='a@example.org' to='b@example.org' subject="Neu: <cms:show k_page_title />">Hallo,
+
+  Seite:   <cms:show k_page_title /> (<cms:show k_page_name />)
+  Preis:   <cms:show price /> EUR
+  Notiz:   <cms:show intro />
+<cms:show_repeatable 'rows'>
+  - <cms:show label />: <cms:show amount />;
+</cms:show_repeatable>
+
+Gruss & Dank
+</cms:send_mail></cms:pages><cms:last_mail />

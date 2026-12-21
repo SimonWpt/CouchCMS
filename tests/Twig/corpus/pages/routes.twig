@@ -1,0 +1,12 @@
+{% template title='Routes', clonable=1, routable=1 %}
+    {{ route(name='list', path='') }}
+    {% route name='item', path='item/{:id}' %}
+        {{ route_constraints(id='([0-9]+)') }}
+    {% endroute %}
+    {% route name='named', path='by-name/{:slug}/{:mode}' %}
+        {{ route_values(mode='kurz') }}
+        {{ route_validators(slug='min_len=2') }}
+    {% endroute %}
+{% endtemplate %}
+{{ match_route(is_404=0) }}ROUTE=[{{ k_matched_route }}] ID=[{{ rt_id }}] SLUG=[{{ rt_slug }}/{{ rt_mode }}]
+LINKS=[{{ route_link('item', rt_id=5) }}|{{ route_link('named', rt_slug='abc', rt_mode='lang') }}|{{ route_link('list') }}]

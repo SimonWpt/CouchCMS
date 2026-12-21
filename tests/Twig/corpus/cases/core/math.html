@@ -1,0 +1,9 @@
+<cms:set n='7' /><cms:set counter='0' />
+[<cms:add n '3' />|<cms:sub n '3' />|<cms:mul n '3' />|<cms:div n '2' />|<cms:mod n '4' />]
+<cms:incr counter /><cms:incr counter '5' /><cms:decr counter '2' />C=<cms:show counter />
+<cms:repeat '4' startcount='1'><cms:zebra 'odd' 'even' /><cms:if k_count lt '4'>,</cms:if></cms:repeat>
+<cms:repeat '3'>r<cms:show k_count /></cms:repeat>
+<cms:each 'a|b|c|d' sep='|'><cms:if item=='b'><cms:continue /></cms:if>e<cms:show item /><cms:if item=='c'><cms:break /></cms:if>-</cms:each>
+<cms:set i='0' /><cms:while i lt '3'><cms:incr i />w<cms:show i /></cms:while>
+NOT=[<cms:not n /><cms:not nix />] <cms:set arr='["a","b"]' is_json='1' />IS=[<cms:is 'b' in=arr /><cms:is 'x' in=arr /><cms:arr_val_exists 'a' in=arr /><cms:arr_key_exists '1' in=arr /><cms:arr_count arr /><cms:is_array arr />]
+RND=<cms:strlen "<cms:random_name />" />

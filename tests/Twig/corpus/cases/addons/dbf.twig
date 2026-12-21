@@ -1,0 +1,7 @@
+{% pages masterpage='products.php', page_name='karte' %}{{ cms_set(pid=k_page_id, 'global') }}{% endpages %}
+{% form masterpage='products.php', mode='edit', page_id=pid, method='post', anchor=0, name='dbf' %}
+{% if k_success %}{{ db_persist_form(_invalidate_cache=0) }}{% if k_success %}SAVED{% else %}FAILED {{ k_persist_error }}{% endif %}{% endif %}
+{% if k_error %}ERR {% each k_error %}{{ item }};{% endeach %}{% endif %}
+{{ input(name='pp_price', type='bound') }}{{ input(name='k_page_title', type='bound') }}
+{% endform %}
+PRICE=[{{ get_field('pp_price', masterpage='products.php', page='karte') }}]

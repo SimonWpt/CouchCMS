@@ -1,0 +1,3 @@
+<cms:content_type 'application/json' />{"pages": [<cms:pages masterpage='corpus.php' orderby='page_name' order='asc' stop_before='2026-12-01'><cms:if k_count gt '1'>,</cms:if>
+  {"name": "<cms:show k_page_name />", "intro": <cms:escape_json><cms:show intro /></cms:escape_json>, "price": <cms:show price />}</cms:pages>
+]}

@@ -1,0 +1,5 @@
+LOGIN=[{{ login_link()|raw }}] LOGOUT=[{{ logout_link()|raw }}]
+{% form method='post', anchor=0, name='login' %}
+{% if k_success %}{{ process_login() }}ERR=[{{ k_login_error }}]{% endif %}
+{{ input(type='text', name='k_user_name') }}{{ input(type='password', name='k_user_pwd') }}
+{% endform %}

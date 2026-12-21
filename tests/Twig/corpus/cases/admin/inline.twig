@@ -1,0 +1,8 @@
+{{ load_edit() }}
+{% pages masterpage='corpus.php', page_name='dackel' %}
+EDIT=<div {{ inline_edit('intro') }}>{{ intro }}</div>
+POPUP={{ popup_edit('body', link_text='Bearbeiten') }}
+LINK=[{{ inline_link('intro')|raw }}]
+NOEDIT=[{{ no_edit() }}]
+ADMIN=[{{ admin_link()|raw }}]
+{% endpages %}

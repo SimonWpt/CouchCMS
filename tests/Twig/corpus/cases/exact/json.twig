@@ -1,0 +1,3 @@
+{{ content_type('application/json') }}{"pages": [{% pages masterpage='corpus.php', orderby='page_name', order='asc', stop_before='2026-12-01' %}{% if k_count > 1 %},{% endif %}
+  {"name": "{{ k_page_name }}", "intro": {% escape_json %}{{ intro }}{% endescape_json %}, "price": {{ price }}}{% endpages %}
+]}

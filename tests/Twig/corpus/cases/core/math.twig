@@ -1,0 +1,8 @@
+{% set n = 7 %}{% set counter = 0 %}
+[{{ add(n, 3) }}|{{ sub(n, 3) }}|{{ mul(n, 3) }}|{{ div(n, 2) }}|{{ mod(n, 4) }}]
+{{ incr(counter) }}{{ incr(counter, 5) }}{{ decr(counter, 2) }}C={{ counter }}{% repeat 4 startcount=1 %}{{ zebra('odd', 'even') }}{% if k_count < 4 %},{% endif %}{% endrepeat %}
+{% repeat 3 %}r{{ k_count }}{% endrepeat %}
+{% each 'a|b|c|d' sep='|' %}{% if item == 'b' %}{{ continue() }}{% endif %}e{{ item }}{% if item == 'c' %}{{ break() }}{% endif %}-{% endeach %}
+{% set i = 0 %}{% while i < 3 %}{{ incr(i) }}w{{ i }}{% endwhile %}
+NOT=[{{ cms_not(n) }}{{ cms_not(nix) }}] {% set arr = ['a', 'b'] %}IS=[{{ is('b', in=arr) }}{{ is('x', in=['a', 'b']) }}{{ arr_val_exists('a', in=arr) }}{{ arr_key_exists('1', in=arr) }}{{ arr_count(arr) }}{{ is_array(arr) }}]
+RND={{ strlen(random_name()) }}

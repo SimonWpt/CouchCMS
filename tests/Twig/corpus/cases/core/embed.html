@@ -1,0 +1,6 @@
+<cms:set who='Welt' />
+A=<cms:embed 'corpus/core/_part.html' />
+B=<cms:embed 'corpus/core/_part.html' who='Du' />
+C=<cms:twig 'corpus/core/_part.twig' />
+FROM=[<cms:show from_part />]
+ZEBRA=[<cms:repeat '3'><cms:zebra 'a' 'b' /><cms:zebra 'x' 'y' 'z' /></cms:repeat>]

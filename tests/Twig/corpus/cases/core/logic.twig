@@ -1,0 +1,17 @@
+{% set a = 5 %}{% set b = '' %}
+IF=[{% cms_if a > 3 and b == '' %}both{{ cms_else() }}not{% endcms_if %}|{% if a == 1 %}one{% elseif a == 5 %}five{% else %}other{% endif %}|{% cms_if a == 1 %}one{{ else_if(a == 5) }}five{{ cms_else() }}other{% endcms_if %}|{% cms_if exists(nix) %}yes{{ cms_else() }}no{% endcms_if %}|{% cms_if a < 3 or (a >= 5 and b != 'x') %}grouped{% endcms_if %}]
+EX=[{{ exists(a) }}{{ exists(nix) }}] TAG=[{{ tag_exists('pages') }}{{ tag_exists('nope') }}]
+PAGE=[{{ page_exists('dackel', masterpage='corpus.php') }}{{ page_exists('nope', masterpage='corpus.php') }}]
+FOLDER=[{{ folder_exists('hunde', masterpage='corpus.php') }}{{ folder_exists('nope', masterpage='corpus.php') }}]
+AJAX=[{{ is_ajax() }}] GPC=[{{ gpc('x', method='get') }}|{{ gpc('name', method='get') }}]
+{% func 'greet', who='Welt' %}Hallo {{ who }}!{% endfunc %}
+CALL=[{{ call('greet') }}|{{ call('greet', who='Du') }}|{{ call('greet', 'Ihr') }}] FE=[{{ func_exists('greet') }}{{ func_exists('nope') }}]
+DATE=[{{ cms_date('2026-03-04 05:06:07', format='d.m.Y H:i') }}|{{ calc_date('2026-03-04', '+1 week') }}]
+GET=[{{ get('a') }}|{{ get('nix', default='leer') }}]{{ put('p', value='gesetzt', scope='global') }} PUT=[{{ p }}]
+SCOPE=[{% repeat 1 %}{{ cms_set(inner='x') }}{{ cms_set(outer='y', 'global') }}{% endrepeat %}{{ inner }}|{{ outer }}]
+LOC=[{{ localize('prev') }}] LINK=[{{ link('corpus.php') }}|{{ link(masterpage='corpus.php', page='dackel') }}|{{ add_querystring(link('corpus.php'), 'a=1&b=2') }}]
+VAL=[{{ validate('abc', validator='alpha') }}|{{ validate('ab1', validator='alpha') }}]
+TEST=[{% test ignore=0 %}getestet{% endtest %}]
+SHORT=[{% do_shortcodes %}kein [code] hier{% enddo_shortcodes %}]
+INFO={% show_info heading='Hinweis' %}Text der Info{% endshow_info %}{% show_error %}Fehler{% endshow_error %}{% show_success %}Gut{% endshow_success %}{% show_warning %}Achtung{% endshow_warning %}
+SHOW=[{% repeat 1 %}{{ cms_set(a='lokal') }}{{ show(a) }}|{{ show(a, 'global') }}|{{ get('a', scope='global') }}{% endrepeat %}]

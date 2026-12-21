@@ -1,0 +1,8 @@
+FOLDERS=[<cms:folders masterpage='corpus.php' hierarchical='1' orderby='name'><cms:show k_level />:<cms:show k_folder_name />(<cms:show k_folder_totalpagecount />);</cms:folders>]
+PARENT=[<cms:parentfolders folder='hunde' masterpage='corpus.php'><cms:show k_folder_name />/</cms:parentfolders>]
+LISTF=<cms:listfolders masterpage='corpus.php' hierarchical='1' orderby='name' />
+DROPF=<cms:dropdownfolders masterpage='corpus.php' prompt='Alle' orderby='name' />
+ANC=[<cms:is_ancestor parent='tiere' child='hunde' masterpage='corpus.php' /><cms:is_ancestor parent='hunde' child='tiere' masterpage='corpus.php' />]
+NESTED=[<cms:nested_pages masterpage='nested.php'><cms:show k_level />:<cms:show k_nested_link /><cms:show k_page_name />;</cms:nested_pages>]
+MENU=<cms:menu masterpage='nested.php' menu_class='nav' />
+CRUMBS=[<cms:parent_nested_pages page_name='leitung' masterpage='nested.php'><cms:show k_page_name />/</cms:parent_nested_pages>]

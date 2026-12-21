@@ -1,0 +1,6 @@
+ARCH=[<cms:archives masterpage='corpus.php' type='monthly' stop_before='2026-12-01'><cms:date k_archive_date format='Y-m' />:<cms:show k_archive_count />;</cms:archives>]
+CAL=<cms:calendar date='2026-02-01' masterpage='corpus.php' week_starts='1'>
+<cms:show k_month_name /> <cms:show k_year />
+<cms:weeks><cms:days><cms:if k_timeline_position=='present'><cms:show k_day /><cms:if k_count_entries>*<cms:entries><cms:show k_page_name /></cms:entries></cms:if><cms:else />_</cms:if>,</cms:days>/
+</cms:weeks>
+</cms:calendar>

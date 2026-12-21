@@ -1,0 +1,14 @@
+CLOAK=[<cms:if "<cms:cloak_email 'kontakt@example.org' />">cloaked</cms:if>]
+GRAV=[<cms:gravatar 'kontakt@example.org' size='40' link_only='1' />]
+CRUMBS=[<cms:breadcrumbs separator=' / ' include_template='1' />]
+NCRUMBS=[<cms:nested_crumbs masterpage='nested.php' />]
+SFORM=<cms:search_form msg='Suchen' processor="<cms:link 'corpus.php' />" />
+AGG=[<cms:aggregate op='sum' masterpage='corpus.php' field='price' />]
+ACOUNT=[<cms:set arr='["a","b","c"]' is_json='1' /><cms:array_count arr />]
+ICON=[<cms:show_icon 'check' />]
+THUMB=[<cms:thumbnail '' width='10' />]
+URL=[<cms:if "<cms:cloak_url link='http://example.org/x.pdf' />">cloaked</cms:if>]
+NOCACHE=<cms:no_cache />
+DUMP=[<cms:set d='wert' /><cms:if "<cms:dump />">dumped</cms:if>|<cms:if "<cms:dump_all />">all</cms:if>]
+LOG=[<cms:log 'eine Zeile' file='corpus.log' />]
+SPAM=[<cms:check_spam />]

@@ -1,0 +1,8 @@
+FOLDERS=[{% folders masterpage='corpus.php', hierarchical=1, orderby='name' %}{{ k_level }}:{{ k_folder_name }}({{ k_folder_totalpagecount }});{% endfolders %}]
+PARENT=[{% parentfolders folder='hunde', masterpage='corpus.php' %}{{ k_folder_name }}/{% endparentfolders %}]
+LISTF={{ listfolders(masterpage='corpus.php', hierarchical=1, orderby='name') }}
+DROPF={{ dropdownfolders(masterpage='corpus.php', prompt='Alle', orderby='name') }}
+ANC=[{{ is_ancestor(parent='tiere', child='hunde', masterpage='corpus.php') }}{{ is_ancestor(parent='hunde', child='tiere', masterpage='corpus.php') }}]
+NESTED=[{% nested_pages masterpage='nested.php' %}{{ k_level }}:{{ k_nested_link }}{{ k_page_name }};{% endnested_pages %}]
+MENU={{ menu(masterpage='nested.php', menu_class='nav') }}
+CRUMBS=[{% parent_nested_pages page_name='leitung', masterpage='nested.php' %}{{ k_page_name }}/{% endparent_nested_pages %}]

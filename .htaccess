@@ -17,7 +17,9 @@
 
 # 1. Files -------------------------------------------------------------------------------------
 # Dependency and tool metadata, and hidden files (".gitignore", ".php-cs-fixer.dist.php" ...).
-<FilesMatch "^(\..*|composer\.(json|lock)|phpunit\.xml(\.dist)?|phpstan\.neon(\.dist)?|rector\.php)$">
+# Twig templates (*.twig) are source code: couch/snippets/ is closed anyway, this covers a snippets
+# folder placed elsewhere in the site (K_SNIPPETS_DIR).
+<FilesMatch "^(\..*|composer\.(json|lock)|phpunit\.xml(\.dist)?|phpstan\.neon(\.dist)?|rector\.php|.*\.twig)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

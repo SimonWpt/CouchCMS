@@ -1,0 +1,19 @@
+{% pages masterpage='corpus.php' page_name='dackel' %}
+EXC=[{% excerpt count=3 %}{{ body }}{% endexcerpt %}]
+EXCH=[{% excerptHTML count=4 ignore='em' %}{{ body }}{% endexcerptHTML %}]
+NL=[{% nl2br %}a
+b{% endnl2br %}]
+ENC=[{% html_encode %}<b>"x" & y</b>{% endhtml_encode %}]
+TRIM=[{% trim %}   mitte   {% endtrim %}]
+JSON=[{% escape_json %}Zeile "eins"
+zwei{% endescape_json %}]
+SLASH=[{% addslashes %}it's{% endaddslashes %}]
+HIDE=[{% hide %}unsichtbar {% set from_hide = 'gesetzt' %}{% endhide %}{{ from_hide }}]
+IGN=[{% ignore %}wird nicht ausgeführt {% set from_ignore = 'doch' %}{% endignore %}{{ from_ignore }}]
+CAP=[{% capture into='cap' %}eins {{ k_page_name }}{% endcapture %}{{ cap }}]
+CONCAT=[{{ concat('a', k_page_name, 'c') }}]
+NUM=[{{ number_format('1234567.891', decimal_precision=2) }} {{ number_format(price) }}]
+LEN=[{{ strlen(k_page_title) }} {{ strlen('äöü') }}]
+SIZE=[{{ size_format('1536') }}]
+NOTEMPTY=[{{ not_empty(intro) }} {{ not_empty(nix) }}]
+{% endpages %}

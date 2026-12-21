@@ -67,6 +67,16 @@
 
     class COUCH{
 
+        /*
+         * A page whose template is written in Twig:
+         *     <?php require_once('couch/cms.php'); COUCH::render('pages/news.twig');
+         * The file is looked up in the snippets directory. Everything else is the regular flow of invoke().
+         */
+        static function render( $twig_file, $ignore_level=0 ){
+            echo '<cms:twig "' . str_replace( array('"', "'", '<', '>'), '', (string)$twig_file ) . '" />';
+            self::invoke( $ignore_level );
+        }
+
         static function invoke( $ignore_level=0 ){
             global $DB, $FUNCS, $PAGE, $AUTH, $CTX, $k_cache_file;
 

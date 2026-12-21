@@ -1,0 +1,20 @@
+{% form method='get', anchor=0, name='suche', class='f' %}
+{% if k_success %}OK name={{ frm_name }} x={{ frm_x }} farbe={{ frm_farbe }}{% endif %}
+{% if k_error %}ERR {% each k_error %}{{ item }};{% endeach %}{% endif %}
+{% fieldset legend='Daten' %}
+{{ input(type='text', name='name', required=1) }}
+{{ input(type='text', name='x', validator='integer') }}
+{% endfieldset %}
+{{ input(type='dropdown', name='farbe', opt_values='Rot=r | Blau=b', opt_selected='b') }}
+{{ input(type='radio', name='art', opt_values='A=a | B=b') }}
+{% input type='textarea', name='text', rows=2 %}Vorgabe & mehr{% endinput %}
+{{ input(type='submit', name='go', value='Los') }}
+{% endform %}
+{% form method='post', anchor=0, name='fehler' %}
+{% if k_error %}ERR2 {{ k_error_pflicht }}{% endif %}
+{{ input(type='text', name='pflicht', required=1, validator_msg='required=Bitte ausfüllen') }}
+{% endform %}
+COOKIE=[{{ set_cookie('keks', 'lecker') }}{{ get_cookie('keks') }}|{{ get_cookie('nix', default='keiner') }}{{ delete_cookie('keks') }}]
+SESSION=[{{ set_session('wert', 'eins') }}{{ get_session('wert') }}{{ delete_session('wert') }}|{{ get_session('wert') }}]
+FLASH=[{{ set_flash('blitz', 'kurz') }}{{ get_flash('blitz') }}]
+NONCE=[{{ strlen(create_nonce('aktion')) }}|{{ validate_nonce('aktion', create_nonce('aktion')) }}]

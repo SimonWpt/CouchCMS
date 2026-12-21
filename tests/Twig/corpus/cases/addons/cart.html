@@ -1,0 +1,16 @@
+<cms:pages masterpage='products.php' page_name='tasse'>
+<cms:pp_product_form class='cart'>
+<cms:pp_product_options>OPT <cms:show option_name />: <cms:pp_option_values /></cms:pp_product_options>
+<input type='submit' value='Kaufen' />
+</cms:pp_product_form>
+ADD=[<cms:pp_add_item_link />]
+</cms:pages>
+CART=[<cms:pp_count_items />|<cms:pp_count_unique_items />|<cms:pp_count_shippable_items />|<cms:pp_sub_total />|<cms:pp_total />|<cms:pp_currency_symbol />|<cms:pp_discount />|<cms:pp_sub_total_discounted />|<cms:pp_taxes />|<cms:pp_shipping />]
+LINKS=[<cms:pp_cart_link />|<cms:pp_checkout_link />|<cms:pp_empty_cart_link />]
+CONF=[<cms:pp_config 'currency' />|<cms:pp_custom_var 'nix' />]
+<cms:pp_cart_form class='cartform'>
+<cms:pp_cart_items>ITEM <cms:show title /> x<cms:show quantity /> je <cms:show price /> (<cms:pp_selected_options separator=', ' />) UPD=<cms:pp_update_item_link quantity='2' /> DEL=<cms:pp_remove_item_link />;
+</cms:pp_cart_items>
+</cms:pp_cart_form>
+<cms:pp_refresh_cart />
+PAYPAL=<cms:pages masterpage='products.php' page_name='karte'><cms:paypal_button /></cms:pages>
