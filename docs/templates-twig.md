@@ -186,6 +186,100 @@ bin/couch template:lint pages/news.twig mails/
 
 checks files without rendering them: exit code 0 when nothing was found, 1 with findings.
 
+## Converting an existing site
+
+`bin/couch template:convert` writes legacy templates in Twig. It reads a file with the legacy parser -
+what it sees is what Couch would run - and prints Twig from that.
+
+```sh
+bin/couch template:convert snippets/footer.html     # shows the Twig source and the report
+bin/couch template:convert couch/snippets --write   # every snippet
+bin/couch template:convert news.php --write         # a page file
+bin/couch template:convert . --write                # the whole site
+```
+
+Without `--write` nothing is changed. With it:
+
+- A **snippet** gets a `.twig` file next to it (`footer.html` → `footer.twig`) and stays as it is, so
+  that files that are not converted yet keep working. A Twig file that exists is not overwritten
+  (`--force` does).
+- A **page file** hands its template to `<snippets>/pages/<name>.twig` and becomes the one line that
+  renders it. The original is copied to `storage/template-backup/<date>-<time>/` first. A page file
+  with PHP code of its own, other than the two lines of Couch, is left alone and named.
+- An `embed` in a converted file names the Twig version of a snippet where there is one, or one is
+  written in the same run; otherwise it keeps naming the legacy file, which works as well.
+
+**Order of work:** the snippets first, the page files last. A site can stay half converted as long as
+you like. After a page file was converted, open it in the browser as super-admin once, as after any
+change of a template's definition.
+
+### What the converter writes
+
+| Legacy | Twig |
+| --- | --- |
+| `<cms:show k_page_id />` | `{{ k_page_id }}` |
+| `<cms:show my_text />` | `{{ my_text\|raw }}` (see below) |
+| `<cms:if a gt '3' && "<cms:not b />">…<cms:else_if c />…</cms:if>` | `{% if a > '3' and not b %}…{% elseif c %}…{% endif %}` |
+| `<cms:set a='1' 'global' />` | `{% set a = '1' %}` |
+| `<cms:embed 'inc/head.html' title='x' />` | `{{ embed('inc/head.twig', title='x') }}` |
+| `<cms:pages folder="<cms:show f />-<cms:get 'x' />">` | `{% pages folder=f ~ '-' ~ get('x') %}` |
+| `class="<cms:if k_count=='1'>first</cms:if>"` in a parameter | `(k_count == '1' ? 'first' : '')` |
+| a loop inside a parameter | captured in front of the tag: `{% set tmp_… %}…{% endset %}` |
+| `<cms:show my-var />` | `{{ my_var }}`, or `{{ var('my-var') }}` (see below) |
+
+Text in which Twig would read `{{`, `{%` or `{#` as its own is wrapped in `{% verbatim %}`. Inside the
+function of a conditional field, conditions stay Couch's tag (`cms_if`), because the admin panel builds
+its JavaScript from them.
+
+### What the report says
+
+Every line of the report names the file, the line and one of these:
+
+- **raw** - `|raw` was added. The legacy notation never escapes, Twig does, so the converter keeps the
+  meaning of every value that might hold HTML. It adds nothing where that cannot matter: richtext
+  fields and what else Couch marks as HTML are put out as they are anyway, and ids, counts, dates,
+  names and links cannot hold a character that escaping would change. Remove `|raw` wherever the value
+  is plain text: that is the point of escaping. With `--no-raw` the converter adds none and the report
+  names the values that are escaped now.
+- **scope** - a variable is set inside a tag like `pages`, `repeat` or `capture` without `'global'`,
+  and the template can tell the difference: it reads the variable behind that tag, or the variable has
+  a value from outside as well. In the legacy notation such a value was gone behind the tag; in Twig
+  it stays. Usually that is what the author wanted all along. `{{ cms_set(name='value') }}` is the old
+  behaviour.
+- **renamed** - a variable with a hyphen got an underscore (`list-title` → `list_title`). This is done
+  only if every place that names the variable is in a file converted in the same run, and is a place
+  the converter rewrites. Otherwise the name stays and is written `var('list-title')` /
+  `set_var('list-title', …)`.
+- **embed** - an embedded file that stays a legacy file: it has no Twig version, its name is put
+  together at run time, or `<cms:embed>` is used with content.
+- **kept** - something that has no Twig form where it stands and is kept as legacy code,
+  `{{ cms_embed(code='…') }}`: a tag the site does not know (a Twig file with an unknown tag does not
+  run at all, a legacy file fails only when it gets there), or a loop inside the condition of `while`.
+
+At the end the report lists the legacy snippets that have a Twig version and are named by no file in
+use any more. Deleting them is up to you. If a file embeds by a name that is put together at run time
+(`<cms:embed "<cms:show k_template_name />.html" />`), the report says so: such a name is written
+nowhere, and it keeps pointing to the legacy file.
+
+### White space
+
+By default the page is the same once runs of white space count as one blank, which is all HTML cares
+about. Where the legacy parser dropped the line break behind a tag and nothing else stands between the
+output and what follows, the converter writes `{{ … -}}`, which removes exactly that line break.
+
+`--exact` keeps the output the same byte for byte. Use it where white space is content: mail bodies,
+CSV, JSON, `<pre>`, `<textarea>`. The converter then writes `{{ … }}{##}` where a line break has to go
+and the indentation behind it has to stay. The report recommends `--exact` for files that hold no HTML
+or hold `<pre>` / `<textarea>`. Line breaks are written the Unix way; Twig reads every kind as that.
+
+### What changes
+
+- Variables: a value set inside a tag stays set behind it (the **scope** lines of the report).
+- Escaping: only where `|raw` is removed afterwards, or with `--no-raw`.
+- Nothing else is meant to. The converter is tested by converting every legacy template of the
+  equivalence corpus and a small site, and comparing the pages. Do the same after a run: look at the
+  pages, and keep the report.
+
 ## What is not standard Twig
 
 - Variables are Couch's: `{% set %}` is valid to the end of the request, and takes one variable at a

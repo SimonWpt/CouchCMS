@@ -69,6 +69,53 @@ final class Corpus
         $site->phpErrors();
     }
 
+    /**
+     * White space next to an HTML tag is left out of the comparison. The two notations differ there by
+     * rule: the legacy parser drops the line break behind every tag, Twig only the one behind {% … %}.
+     */
+    public static function html(string $html): string
+    {
+        $html = (string) preg_replace('~\s*(<[^<>]+>)\s*~', '$1', $html);
+
+        // a token belongs to the visitor, and each request is made by a new one
+        return (string) preg_replace('~\b[0-9a-f]{64}\b~', '[token]', $html);
+    }
+
+    /**
+     * One request by a new visitor (what a request leaves in the session is not for the next one to find).
+     * A case with a file "<case>.post" is requested with these form fields.
+     */
+    public static function request(TestSite $site, string $case, string $path, bool $admin): Response
+    {
+        $site->newVisitor();
+        if ($case === 'addons/cart') {
+            // something to show: the visitor has put two blue cups into the cart
+            $id = $site->value("SELECT p.id FROM couch_pages p JOIN couch_templates t ON t.id = p.template_id WHERE t.name = 'products.php' AND p.page_name = 'tasse'");
+            $site->post('cart.php?kcart_action=1', ['pp_id' => (string) $id, 'on0' => 'Farbe', 'os0' => '1', 'qty' => '2']);
+        }
+
+        $post = self::DIR . '/cases/' . $case . '.post';
+        if (!is_file($post)) {
+            return $site->get($path, $admin);
+        }
+        $fields = json_decode((string) file_get_contents($post), true, 8, JSON_THROW_ON_ERROR);
+        if (!is_array($fields)) {
+            throw new RuntimeException('The form fields of the case ' . $case . ' are not a list');
+        }
+        // a form that changes data carries a token: fetch the form first, like a browser
+        if (preg_match('~name="k_nonce"[^>]*value="([^"]+)"~', $site->get($path, $admin)->body, $m) === 1) {
+            $fields['k_nonce'] = $m[1];
+        }
+
+        return $site->post($path, array_map(static fn(mixed $value): string => is_scalar($value) ? (string) $value : '', $fields), $admin);
+    }
+
+    /** Links to the current page carry the switch that selects the notation: it is not part of the result. */
+    public static function withoutMode(string $html): string
+    {
+        return str_replace(['m=twig&amp;', 'm=twig&', 'm%3Dtwig%26'], '', $html);
+    }
+
     /** @return list<string> the names of the cases, e.g. "core/loops" */
     public static function cases(): array
     {

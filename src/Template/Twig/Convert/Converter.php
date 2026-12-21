@@ -1,0 +1,515 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CouchCMS\Template\Twig\Convert;
+
+use Closure;
+use FilesystemIterator;
+use RecursiveCallbackFilterIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use SplFileInfo;
+
+/**
+ * Converts legacy templates of a site to Twig files.
+ *
+ * A snippet gets a Twig file next to it and stays as it is. A page file hands its template to a Twig
+ * file in the snippets folder and becomes the one line that renders it; the original is copied to the
+ * backup folder first. Nothing is written unless asked for.
+ *
+ * The converter looks at the whole site before it writes a file: which snippets have a Twig version
+ * (an `embed` then names that), which fields hold HTML, and which variables can get a name that Twig
+ * can write.
+ *
+ * @phpstan-type FileReport array{source: string, kind: string, target: string, status: string, message: string, twig: ?string, exact: bool, notes: list<array{kind: string, line: int, message: string}>}
+ * @phpstan-type Report array{files: list<FileReport>, unreferenced: list<string>, runtime: list<string>}
+ */
+final class Converter
+{
+    public const string CONVERTED = 'converted';
+    public const string WRITTEN = 'written';
+    public const string EXISTS = 'exists';
+
+    /** Nothing to do: the page file renders a Twig file already. */
+    public const string SKIPPED = 'skipped';
+    public const string FAILED = 'failed';
+
+    private const int MAX_BYTES = 2_000_000;
+
+    private const array SKIPPED_FOLDERS = ['vendor', 'node_modules', 'storage'];
+
+    /** Folders of the site that hold the code and the data of Couch itself; the web server serves none of them. */
+    private const array OWN_FOLDERS = ['src', 'bin', 'tests', 'content', 'deploy'];
+
+    private readonly string $siteDir;
+    private readonly string $snippets;
+    private readonly string $couchDir;
+
+    /**
+     * @param string $siteDir   The folder with the page files
+     * @param string $snippets  The snippets folder
+     * @param string $couchDir  The folder of Couch itself: no page file is in there
+     * @param string $backupDir Where the original of a page file goes
+     * @param ?Closure(string, string): ?string $check What Twig says about a result (code, name): null if nothing
+     */
+    public function __construct(
+        string $siteDir,
+        string $snippets,
+        string $couchDir,
+        private readonly string $backupDir,
+        private readonly Dialect $dialect,
+        private readonly ?Closure $check = null,
+    ) {
+        $this->siteDir = self::folder($siteDir);
+        $this->snippets = self::folder($snippets);
+        $this->couchDir = self::folder($couchDir);
+    }
+
+    /**
+     * @param list<string> $paths Files and folders
+     * @param bool $force Overwrite a Twig file that exists
+     * @return Report
+     */
+    public function run(array $paths, bool $write = false, bool $exact = false, bool $raw = true, bool $force = false): array
+    {
+        // ---- what there is
+        $legacy = [];
+        $twigs = [];
+        foreach (self::files($this->snippets, []) as $relative => $path) {
+            if (str_ends_with($relative, '.twig')) {
+                $twigs[$relative] = $path;
+            } elseif (($text = self::text($path)) !== null) {
+                $legacy[$relative] = $text;
+            }
+        }
+        $pages = [];
+        $without = [$this->couchDir, $this->snippets];
+        foreach (self::OWN_FOLDERS as $folder) {
+            $without[] = $this->siteDir . $folder . '/';
+        }
+        foreach (self::files($this->siteDir, $without) as $relative => $path) {
+            if (str_ends_with(strtolower($relative), '.php') && ($text = self::text($path)) !== null && PageFile::isOne($text)) {
+                $pages[$relative] = $text;
+            }
+        }
+
+        // ---- what is asked for
+        /** @var list<FileReport> $files */
+        $files = [];
+        $wanted = ['snippet' => [], 'page' => []];
+        foreach ($paths as $given) {
+            $real = realpath($given);
+            if ($real === false) {
+                $files[] = self::report($given, '', '', self::FAILED, 'No such file or folder.');
+
+                continue;
+            }
+            $real = str_replace('\\', '/', $real);
+            $found = 0;
+            foreach (['snippet' => [$this->snippets, $legacy], 'page' => [$this->siteDir, $pages]] as $kind => [$root, $known]) {
+                foreach (array_keys($known) as $relative) {
+                    if ($root . $relative === $real || (is_dir($real) && str_starts_with($root . $relative, rtrim($real, '/') . '/'))) {
+                        $wanted[$kind][$relative] = true;
+                        ++$found;
+                    }
+                }
+            }
+            if ($found === 0 && !is_dir($real)) {
+                $files[] = self::report($this->shown($real), '', '', self::FAILED, match (true) {
+                    str_ends_with($real, '.twig') => 'This is a Twig file already.',
+                    str_starts_with($real, $this->snippets) => 'Not a text file, or too large.',
+                    default => 'Not a page file of Couch, and not a file of the snippets folder.',
+                });
+            }
+        }
+        ksort($wanted['snippet']);
+        ksort($wanted['page']);
+
+        // ---- read everything: the converter needs to know the whole site
+        $trees = [];
+        $errors = [];
+        $bodies = [];
+        $all = new Usage();
+        foreach ($legacy as $relative => $text) {
+            try {
+                $trees['snippet:' . $relative] = LegacyReader::read($text);
+                $all->add($trees['snippet:' . $relative]);
+            } catch (LegacySyntaxError $e) {
+                $errors['snippet:' . $relative] = sprintf('The legacy parser refuses the file: %s (line %d).', $e->getMessage(), $e->templateLine);
+            }
+        }
+        $heads = [];
+        $skipped = [];
+        foreach ($pages as $relative => $text) {
+            if (PageFile::isStub($text)) {
+                $skipped['page:' . $relative] = true;
+
+                continue;
+            }
+            $page = PageFile::read($text);
+            if ($page === null) {
+                $errors['page:' . $relative] = 'The file holds PHP code other than the two lines of Couch (require … cms.php, COUCH::invoke()). It was left alone.';
+
+                continue;
+            }
+            $heads[$relative] = $page;
+            $bodies[$relative] = $page->body;
+            try {
+                $trees['page:' . $relative] = LegacyReader::read($page->body);
+                $all->add($trees['page:' . $relative]);
+            } catch (LegacySyntaxError $e) {
+                $errors['page:' . $relative] = sprintf('The legacy parser refuses the file: %s (line %d).', $e->getMessage(), $e->templateLine);
+            }
+        }
+
+        // ---- where everything goes
+        $twins = [];
+        foreach (array_keys($legacy) as $relative) {
+            if (isset($twigs[self::twigName($relative)])) {
+                $twins[$relative] = self::twigName($relative); // converted earlier
+            }
+        }
+        $targets = [];
+        $claimed = [];
+        foreach (['snippet', 'page'] as $kind) {
+            foreach (array_keys($wanted[$kind]) as $relative) {
+                $key = $kind . ':' . $relative;
+                $target = $kind === 'page' ? 'pages/' . self::twigName($relative) : self::twigName($relative);
+                if (isset($skipped[$key])) {
+                    $files[] = self::report($this->shown($this->siteDir . $relative), $kind, '', self::SKIPPED, 'This page file renders a Twig file already.');
+
+                    continue;
+                }
+                if (!isset($errors[$key]) && isset($claimed[$target])) {
+                    $errors[$key] = sprintf('"%s" would become %s as well. Convert one of them by hand.', $claimed[$target], $target);
+                }
+                $targets[$key] = $target;
+                if (!isset($errors[$key])) {
+                    $claimed[$target] = $relative;
+                    if ($kind === 'snippet') {
+                        $twins[$relative] = $target;
+                    }
+                }
+            }
+        }
+
+        // ---- names
+        $texts = [];
+        foreach ($legacy as $relative => $text) {
+            $texts['snippet:' . $relative] = $text;
+        }
+        foreach ($pages as $relative => $text) {
+            $texts['page:' . $relative] = $text;
+        }
+        foreach ($twigs as $relative => $path) {
+            $texts['twig:' . $relative] = self::text($path) ?? '';
+        }
+        $texts['php:kfunctions'] = is_file($this->couchDir . 'addons/kfunctions.php') ? (string) file_get_contents($this->couchDir . 'addons/kfunctions.php') : '';
+
+        $usage = [];
+        foreach (array_keys($targets) as $key) {
+            if (isset($trees[$key]) && !isset($errors[$key])) {
+                $usage[$key] = new Usage();
+                $usage[$key]->add($trees[$key]);
+            }
+        }
+        // a field that holds HTML is put out as it is - unless a Twig file uses the name for a variable of its own
+        $markup = [];
+        foreach ($all->markup() as $name) {
+            $own = '~\{%-?\s*set\s+' . preg_quote($name, '~') . '\b|(?<![A-Za-z0-9_.\'"-])' . preg_quote($name, '~') . '\s*=(?!=)~';
+            foreach ($twigs as $relative => $path) {
+                if (preg_match($own, $texts['twig:' . $relative]) === 1) {
+                    continue 2;
+                }
+            }
+            $markup[] = $name;
+        }
+        $site = new Site($twins, self::renames($usage, $texts), $markup);
+
+        // ---- convert
+        $results = [];
+        $codes = [];
+        foreach ($targets as $key => $target) {
+            [$kind, $relative] = explode(':', $key, 2);
+            $source = $this->shown(($kind === 'page' ? $this->siteDir : $this->snippets) . $relative);
+            $shownTarget = $this->shown($this->snippets . $target);
+            if (isset($errors[$key]) || !isset($trees[$key])) {
+                $files[] = self::report($source, $kind, $shownTarget, self::FAILED, $errors[$key] ?? 'The file could not be read.');
+
+                continue;
+            }
+            $printer = new Printer($this->dialect, $site, 'tmp_' . trim((string) preg_replace('/[^A-Za-z0-9]+/', '_', substr($target, 0, -5)), '_') . '_', $exact, $raw);
+            $code = $printer->print($trees[$key]);
+            $refused = $this->check !== null ? ($this->check)($code, $target) : null;
+            if ($refused !== null) {
+                $files[] = self::report($source, $kind, $shownTarget, self::FAILED, 'Twig does not accept what the converter wrote (' . $refused . '). The file was left alone: this is a fault of the converter.');
+
+                continue;
+            }
+            // (the lines of a page file count from the top of the file, not of its template)
+            $offset = $kind === 'page' ? $heads[$relative]->offset : 0;
+            $notes = array_map(
+                static fn(Note $note): array => ['kind' => $note->kind, 'line' => $note->line > 0 ? $note->line + $offset : 0, 'message' => $note->message],
+                $printer->notes(),
+            );
+            usort($notes, static fn(array $a, array $b): int => $a['line'] <=> $b['line']);
+            $file = self::report($source, $kind, $shownTarget, self::CONVERTED, '', $code, $notes);
+            $file['exact'] = !$exact && self::whiteSpaceCounts($kind === 'page' ? $bodies[$relative] : $legacy[$relative]);
+            $results[$key] = count($files);
+            $codes[$key] = $code;
+            $files[] = $file;
+        }
+
+        // ---- write
+        if ($write) {
+            $stamp = date('Ymd-His');
+            foreach ($results as $key => $index) {
+                [$kind, $relative] = explode(':', $key, 2);
+                $path = $this->snippets . $targets[$key];
+                $file = $files[$index];
+                if (is_file($path) && !$force) {
+                    $file['status'] = self::EXISTS;
+                    $file['message'] = 'The Twig file exists and was not touched (--force overwrites it).';
+                    $files[$index] = $file;
+                    unset($results[$key]);
+
+                    continue;
+                }
+                $done = self::put($path, $codes[$key]);
+                if ($done && $kind === 'page') {
+                    $backup = rtrim($this->backupDir, '/') . '/' . $stamp . '/' . $relative;
+                    $done = self::put($backup, $pages[$relative]) && self::put($this->siteDir . $relative, $heads[$relative]->stub($targets[$key]));
+                    $file['message'] = 'The original is in ' . $this->shown($backup) . '.';
+                }
+                $file['status'] = $done ? self::WRITTEN : self::FAILED;
+                if (!$done) {
+                    $file['message'] = 'The file could not be written.';
+                    unset($results[$key]);
+                }
+                $files[$index] = $file;
+            }
+            $files = array_values($files);
+        } elseif (!$force) {
+            // (a dry run says what --write would do)
+            foreach ($results as $key => $index) {
+                if (is_file($this->snippets . $targets[$key])) {
+                    $file = $files[$index];
+                    $file['message'] = 'The Twig file exists: --write leaves it as it is (--force overwrites it).';
+                    $files[$index] = $file;
+                }
+            }
+            $files = array_values($files);
+        }
+
+        // ---- what is left over: legacy snippets with a Twig version that no file in use names any more
+        $live = [];
+        $names = [];
+        foreach ($texts as $key => $text) {
+            [$kind, $relative] = explode(':', $key, 2);
+            if (($kind === 'snippet' && isset($twins[$relative])) || ($kind === 'page' && isset($results[$key]))) {
+                continue; // in use only if something still names it; a converted page file names its Twig file only
+            }
+            $live[$key] = $text;
+            $names[$key] = $this->shown(match ($kind) {
+                'page' => $this->siteDir . $relative,
+                'php' => $this->couchDir . 'addons/kfunctions.php',
+                default => $this->snippets . $relative,
+            });
+        }
+        foreach (array_keys($results) as $key) {
+            $live['new:' . $key] = $codes[$key];
+            $names['new:' . $key] = $this->shown($this->snippets . $targets[$key]);
+        }
+        do {
+            $grown = false;
+            foreach (array_keys($twins) as $relative) {
+                if (isset($live['snippet:' . $relative]) || !isset($legacy[$relative])) {
+                    continue;
+                }
+                foreach ($live as $text) {
+                    if (str_contains($text, $relative)) {
+                        $live['snippet:' . $relative] = $legacy[$relative];
+                        $names['snippet:' . $relative] = $this->shown($this->snippets . $relative);
+                        $grown = true;
+
+                        break;
+                    }
+                }
+            }
+        } while ($grown);
+        $unreferenced = [];
+        foreach (array_keys($twins) as $relative) {
+            if (!isset($live['snippet:' . $relative]) && isset($legacy[$relative])) {
+                $unreferenced[] = $this->shown($this->snippets . $relative);
+            }
+        }
+        // a file embedded under a name that is put together at run time is named nowhere
+        $runtime = [];
+        foreach ($live as $key => $text) {
+            if (preg_match('~<cms:embed\s+(?!["\'][^"\'<]*["\'])(?!code\b)|<cms:smart_embed\b|\b(?:cms_)?embed\(\s*(?![\'"]|code\b)|\bsmart_embed\(~', $text) === 1) {
+                $runtime[] = $names[$key];
+            }
+        }
+        sort($unreferenced);
+        $runtime = array_values(array_unique($runtime));
+        sort($runtime);
+
+        return ['files' => $files, 'unreferenced' => $unreferenced, 'runtime' => $unreferenced === [] ? [] : $runtime];
+    }
+
+    /**
+     * Variables with a hyphen get an underscore instead - if every place that names the variable is in a
+     * file that is converted in this run, and is a place the converter rewrites. Otherwise the name stays
+     * and is written as `var('my-var')`.
+     *
+     * @param array<string, Usage> $usage   The files that are converted
+     * @param array<string, string> $texts  Every file of the site that can name a variable
+     * @return array<string, string>
+     */
+    private static function renames(array $usage, array $texts): array
+    {
+        $candidates = [];
+        foreach ($usage as $used) {
+            foreach (array_keys($used->variables) as $name) {
+                if (str_contains($name, '-') && preg_match('/^[A-Za-z_][A-Za-z0-9_-]*$/', $name) === 1) {
+                    $candidates[$name] = true;
+                }
+            }
+        }
+        $renames = [];
+        foreach (array_keys($candidates) as $name) {
+            $new = strtr($name, '-', '_');
+            if (!Dialect::isName($new) || in_array($new, $renames, true)) {
+                continue;
+            }
+            $ok = true;
+            foreach ($texts as $key => $text) {
+                if (preg_match(self::word($new), $text) === 1) {
+                    $ok = false; // the new name is taken
+
+                    break;
+                }
+                $mentions = preg_match_all(self::word($name), $text);
+                if ($mentions > 0 && (!isset($usage[$key]) || $mentions !== ($usage[$key]->variables[$name] ?? 0))) {
+                    $ok = false; // named in a file that stays, or in a place that is not a variable (a string, a field name)
+
+                    break;
+                }
+            }
+            if ($ok) {
+                $renames[$name] = $new;
+            }
+        }
+
+        return $renames;
+    }
+
+    private static function word(string $name): string
+    {
+        return '~(?<![A-Za-z0-9_.-])' . preg_quote($name, '~') . '(?![A-Za-z0-9_.-])~';
+    }
+
+    /**
+     * Whether white space is likely to be part of what the template puts out: text that is not HTML
+     * (a mail, CSV, JSON), or HTML with <pre> or <textarea>.
+     */
+    private static function whiteSpaceCounts(string $source): bool
+    {
+        if (preg_match('~<(?:pre|textarea)\b~i', $source) === 1) {
+            return true;
+        }
+        $text = trim((string) preg_replace('~</?cms:(?:"[^"]*"|\'[^\']*\'|[^>"\'])*>~s', '', $source));
+
+        return $text !== '' && preg_match('~<[A-Za-z!/][^<>]*>~', $text) !== 1;
+    }
+
+    private static function twigName(string $relative): string
+    {
+        $dot = strrpos($relative, '.');
+        $slash = strrpos($relative, '/');
+
+        return ($dot !== false && $dot > ($slash === false ? -1 : $slash) + 1 ? substr($relative, 0, $dot) : $relative) . '.twig';
+    }
+
+    /**
+     * @param list<array{kind: string, line: int, message: string}> $notes
+     * @return FileReport
+     */
+    private static function report(string $source, string $kind, string $target, string $status, string $message, ?string $twig = null, array $notes = []): array
+    {
+        return ['source' => $source, 'kind' => $kind, 'target' => $target, 'status' => $status, 'message' => $message, 'twig' => $twig, 'exact' => false, 'notes' => $notes];
+    }
+
+    /** A path the way the report names it: relative to the site where it lies inside. */
+    private function shown(string $path): string
+    {
+        $path = str_replace('\\', '/', $path);
+
+        return str_starts_with($path, $this->siteDir) ? substr($path, strlen($this->siteDir)) : $path;
+    }
+
+    private static function put(string $path, string $content): bool
+    {
+        $dir = dirname($path);
+        if (!is_dir($dir) && !@mkdir($dir, 0o750, true) && !is_dir($dir)) {
+            return false;
+        }
+
+        return @file_put_contents($path, $content, LOCK_EX) !== false;
+    }
+
+    /** The text of a file, or null if it is not one the converter reads (too large, binary). */
+    private static function text(string $path): ?string
+    {
+        $size = @filesize($path);
+        if ($size === false || $size > self::MAX_BYTES) {
+            return null;
+        }
+        $text = @file_get_contents($path);
+
+        return is_string($text) && !str_contains($text, "\0") ? $text : null;
+    }
+
+    private static function folder(string $path): string
+    {
+        $real = realpath($path);
+
+        return rtrim(str_replace('\\', '/', $real !== false ? $real : $path), '/') . '/';
+    }
+
+    /**
+     * @param list<string> $without Folders that are not entered
+     * @return array<string, string> path relative to the folder => path
+     */
+    private static function files(string $root, array $without): array
+    {
+        if (!is_dir($root)) {
+            return [];
+        }
+        $filter = new RecursiveCallbackFilterIterator(
+            new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+            static function (SplFileInfo $file) use ($without): bool {
+                $name = $file->getFilename();
+                if (str_starts_with($name, '.')) {
+                    return false;
+                }
+                if (!$file->isDir()) {
+                    return $file->isFile();
+                }
+
+                return !$file->isLink() && !in_array($name, self::SKIPPED_FOLDERS, true)
+                    && !in_array(rtrim(str_replace('\\', '/', $file->getPathname()), '/') . '/', $without, true);
+            },
+        );
+        $files = [];
+        foreach (new RecursiveIteratorIterator($filter) as $file) {
+            if ($file instanceof SplFileInfo) {
+                $files[substr(str_replace('\\', '/', $file->getPathname()), strlen($root))] = $file->getPathname();
+            }
+        }
+        ksort($files);
+
+        return $files;
+    }
+}

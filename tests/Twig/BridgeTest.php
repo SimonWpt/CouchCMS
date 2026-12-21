@@ -113,4 +113,18 @@ final class BridgeTest extends TwigTestCase
 
         self::assertSame('1 22 333 <b>EQ.PHP</b> {{ not twig }} 2', $this->twig('bridge/native'));
     }
+
+    public function testWhatATagReturnsCanBeComparedAndTested(): void
+    {
+        // "0", "" and numbers keep their meaning; only a result with markup in it is handed over as HTML
+        $this->pair('bridge/results', null, <<<'TPL'
+            {% set three = add(1, 2) %}
+            A=[{% if add(1, 2) > 2 %}gt{% else %}le{% endif %}]
+            B=[{{ not_empty(nix) ? 'yes' : 'no' }}|{{ not not_empty(nix) ? 'not' : 'is' }}|{{ not_empty(nix) == '0' ? 'zero' : 'other' }}]
+            C=[{% if three == 3 and not not_empty(nix) %}ok{% endif %}|{{ three + 1 }}]
+            D=[{% set shown %}{{ show('<b>x</b>') }}{% endset %}{{ shown }}]
+            TPL);
+
+        self::assertSame('A=[gt] B=[no|not|zero] C=[ok|4] D=[<b>x</b>]', $this->twig('bridge/results'));
+    }
 }

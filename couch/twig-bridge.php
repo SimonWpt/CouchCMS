@@ -158,9 +158,17 @@
             throw $e;
         }
 
+        /*
+         * HTML that must not be escaped. Text without a character that escaping would change stays a plain
+         * string: an object is always true in PHP, and "0", "" and numbers have to keep their meaning in
+         * {% if exists(x) %} or {% if add(a, 1) > 2 %}.
+         */
         static function markup( $value ){
             if( $value instanceof \Twig\Markup ) return $value;
-            return ( is_scalar($value) || $value instanceof \Stringable ) ? new \Twig\Markup( (string)$value, K_CHARSET ) : $value;
+            if( !is_scalar($value) && !($value instanceof \Stringable) ) return $value;
+
+            $value = (string)$value;
+            return ( strpbrk($value, '&<>"\'')===false ) ? $value : new \Twig\Markup( $value, K_CHARSET );
         }
 
         static function to_text( $value ){
@@ -179,7 +187,7 @@
 
             $value = $CTX->get( $name );
             if( is_string($value) && $value!=='' && $CTX->is_markup($name) ){
-                return new \Twig\Markup( $value, K_CHARSET );
+                return self::markup( $value );
             }
             return $value;
         }
@@ -314,7 +322,7 @@
         static function run( $node ){
             $html = (string)$node->get_HTML();
             if( $node->name==='break' || $node->name==='continue' ) self::$loop_signals++;
-            return new \Twig\Markup( $html, K_CHARSET );
+            return self::markup( $html );
         }
 
         /* Whether a break or continue is waiting for the nearest "each" to act on it. */

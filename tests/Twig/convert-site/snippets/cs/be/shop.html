@@ -1,0 +1,19 @@
+<cms:hide>
+  <cms:config_list_view exclude='default' orderby='page_name' order='asc' limit='50'>
+    <cms:field 'k_selector_checkbox' />
+    <cms:field 'k_page_title' />
+    <cms:field 'k_page_foldertitle'/>
+    <cms:field 'k_page_date' />
+    <cms:field 'k_actions' />
+  </cms:config_list_view>
+  <cms:folder name="neu" title="Neu" weight="50"/>
+  <cms:folder name="alt" title="Alt" weight="100"/>
+  <cms:editable name="cs_group" label="Inhalt" type="group" order="90">
+    <cms:editable name='cs_text' label='Text' type='richtext' toolbar='custom' custom_toolbar="<cms:embed 'cs/toolbar.inc' />" order='100'/>
+    <cms:editable name='cs_html' label='HTML' desc='z.B. eine Karte' type='textarea' no_xss_check='1' order='200'/>
+    <cms:repeatable name='cs_images' label='Fotos' order='300'>
+      <cms:editable name='cs_image' label='Foto' type='text' order='100'/>
+      <cms:editable name='cs_caption' label='Titel' type="text" order='200'/>
+    </cms:repeatable>
+  </cms:editable>
+</cms:hide>

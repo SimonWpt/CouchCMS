@@ -862,4 +862,107 @@ $app->register('template:lint')
         return $findings === [] ? Command::SUCCESS : Command::FAILURE;
     });
 
+$app->register('template:convert')
+    ->setDescription('Convert legacy templates (<cms:…>) to Twig files')
+    ->setHelp(
+        "Writes the given legacy templates in Twig. A folder stands for every legacy file below it. Without --write nothing is changed: the command shows the report, and for a single file the Twig source.\n\n"
+        . "With --write a snippet gets a .twig file next to it and stays as it is, so that files that are not converted yet keep working. "
+        . "A page file hands its template to <snippets>/pages/<name>.twig and becomes the one line that renders it; the original is copied to storage/template-backup first. "
+        . "An embed in a converted file names the Twig version of a snippet where there is one.\n\n"
+        . "Convert the snippets first and the page files last. The report names what to look at: values that got |raw (the legacy notation never escapes), "
+        . "variables that now outlive the tag they are set in, embedded files that stay legacy files, and constructs that were kept as legacy code.\n\n"
+        . 'The site is started the way a page request starts it, so the tags of the enabled addons and of kfunctions.php are known. '
+        . 'The command always converts the site this tool belongs to (COUCH_CONFIG and the storage options do not apply). Exit status: 0 done, 1 a file could not be converted, 2 the site could not be started.',
+    )
+    ->addArgument('files', InputArgument::IS_ARRAY | InputArgument::REQUIRED, 'Legacy files or folders: paths, or names relative to the site or to the snippets folder')
+    ->addOption('write', null, InputOption::VALUE_NONE, 'Write the Twig files (and replace converted page files by the line that renders them)')
+    ->addOption('exact', null, InputOption::VALUE_NONE, 'Keep the output the same byte for byte: for mails, CSV, JSON, <pre>. Without it the output is the same once runs of white space count as one blank.')
+    ->addOption('no-raw', null, InputOption::VALUE_NONE, 'Do not add |raw: values are escaped unless they are HTML fields. The report names the places.')
+    ->addOption('force', null, InputOption::VALUE_NONE, 'Overwrite Twig files that exist')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($rootDir, $stderr): int {
+        $err = $stderr($output);
+        $options = [
+            'paths' => array_values(array_filter((array) $input->getArgument('files'), is_string(...))),
+            'cwd' => (string) getcwd(),
+            'write' => $input->getOption('write') === true,
+            'exact' => $input->getOption('exact') === true,
+            'raw' => $input->getOption('no-raw') !== true,
+            'force' => $input->getOption('force') === true,
+        ];
+        $proc = proc_open([PHP_BINARY, $rootDir . '/bin/template-convert-worker.php', (string) json_encode($options)], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $rootDir);
+        $result = null;
+        if (is_resource($proc)) {
+            fclose($pipes[0]);
+            $out = (string) stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($proc);
+            $result = json_decode($out, true);
+            $result = is_array($result) ? $result : ['started' => false, 'output' => trim(strip_tags($out))];
+        }
+        if ($result === null || ($result['started'] ?? false) !== true) {
+            $err->writeln('<error>The site could not be started.</error> ' . (is_array($result) && is_string($result['output'] ?? null) ? $result['output'] : ''));
+
+            return 2;
+        }
+
+        $files = array_values(array_filter(is_array($result['files'] ?? null) ? $result['files'] : [], is_array(...)));
+        $counts = [];
+        $recommend = [];
+        foreach ($files as $file) {
+            $status = is_string($file['status'] ?? null) ? $file['status'] : '?';
+            $source = is_string($file['source'] ?? null) ? $file['source'] : '?';
+            $counts[$status] = ($counts[$status] ?? 0) + 1;
+            if (count($files) === 1 && !$options['write'] && is_string($file['twig'] ?? null)) {
+                $output->writeln($file['twig'], OutputInterface::OUTPUT_RAW);
+                $output->writeln('');
+            }
+            $target = is_string($file['target'] ?? null) && $file['target'] !== '' ? ' -> ' . $file['target'] : '';
+            $output->writeln(sprintf('%s%s [%s]', $source, $target, $status), OutputInterface::OUTPUT_RAW);
+            if (is_string($file['message'] ?? null) && $file['message'] !== '') {
+                $output->writeln('    ' . $file['message'], OutputInterface::OUTPUT_RAW);
+            }
+            foreach (is_array($file['notes'] ?? null) ? $file['notes'] : [] as $note) {
+                if (is_array($note)) {
+                    $line = is_int($note['line'] ?? null) && $note['line'] > 0 ? 'line ' . $note['line'] . ': ' : '';
+                    $output->writeln(sprintf('    %s: %s%s', is_string($note['kind'] ?? null) ? $note['kind'] : '?', $line, is_string($note['message'] ?? null) ? $note['message'] : ''), OutputInterface::OUTPUT_RAW);
+                }
+            }
+            if (($file['exact'] ?? false) === true) {
+                $recommend[] = $source;
+            }
+        }
+
+        $output->writeln('');
+        if ($recommend !== []) {
+            $output->writeln('White space looks like a part of what these files put out (no HTML, or <pre> / <textarea>). Convert them with --exact:', OutputInterface::OUTPUT_RAW);
+            foreach ($recommend as $source) {
+                $output->writeln('    ' . $source, OutputInterface::OUTPUT_RAW);
+            }
+        }
+        $unreferenced = array_values(array_filter(is_array($result['unreferenced'] ?? null) ? $result['unreferenced'] : [], is_string(...)));
+        if ($unreferenced !== []) {
+            $output->writeln(($options['write'] ? 'No file names these legacy snippets any more' : 'After this run no file would name these legacy snippets any more') . ' (deleting them is up to you):', OutputInterface::OUTPUT_RAW);
+            foreach ($unreferenced as $source) {
+                $output->writeln('    ' . $source, OutputInterface::OUTPUT_RAW);
+            }
+            $runtime = array_values(array_filter(is_array($result['runtime'] ?? null) ? $result['runtime'] : [], is_string(...)));
+            if ($runtime !== []) {
+                $output->writeln('But these files embed by a name that is put together at run time, which may be one of them:', OutputInterface::OUTPUT_RAW);
+                foreach ($runtime as $source) {
+                    $output->writeln('    ' . $source, OutputInterface::OUTPUT_RAW);
+                }
+            }
+        }
+        ksort($counts);
+        $summary = [];
+        foreach ($counts as $status => $count) {
+            $summary[] = $count . ' ' . $status;
+        }
+        $output->writeln(sprintf('%d file(s): %s.%s', count($files), $summary === [] ? 'nothing to convert' : implode(', ', $summary), $options['write'] ? '' : ' Nothing was written (--write does).'));
+
+        return isset($counts['failed']) ? Command::FAILURE : Command::SUCCESS;
+    });
+
 $app->run();

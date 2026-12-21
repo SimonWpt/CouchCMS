@@ -15,7 +15,7 @@ This repository is a modernized fork of CouchCMS 2.4. Templates and tags work as
 * **Security hardening**: Argon2id password hashes (old hashes are upgraded on login), revocable sessions, CSRF tokens on login and admin actions, HTML sanitizing of rich text, confined file paths, security headers, a locked-down web installer.
 * **`<cms:php>` has been removed.** Custom PHP belongs in `couch/addons/kfunctions.php`, exposed as a tag with `$FUNCS->register_tag()`.
 * A command line tool, `bin/couch`, covers installation, migration from MySQL, user creation, snapshots and static export.
-* **Templates can be written in Twig** next to the `<cms:…>` notation, file by file: `{% pages masterpage='news.php' %}<a href="{{ k_page_link }}">{{ k_page_title }}</a>{% endpages %}`. All tags, including those of addons, are available; output is escaped by default. See [docs/templates-twig.md](docs/templates-twig.md).
+* **Templates can be written in Twig** next to the `<cms:…>` notation, file by file: `{% pages masterpage='news.php' %}<a href="{{ k_page_link }}">{{ k_page_title }}</a>{% endpages %}`. All tags, including those of addons, are available; output is escaped by default. `bin/couch template:convert` writes existing templates in Twig. See [docs/templates-twig.md](docs/templates-twig.md).
 
 See [INSTALL.md](INSTALL.md) for a fresh installation and [UPGRADE.md](UPGRADE.md) for moving an existing MySQL-based site. The documentation linked below describes upstream CouchCMS; where it mentions MySQL, CKEditor or KCFinder, the files in this repository take precedence.
 

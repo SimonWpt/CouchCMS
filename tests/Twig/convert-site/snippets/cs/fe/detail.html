@@ -1,0 +1,6 @@
+<article>
+  <cms:set shown='1' 'global' />
+  <h2><cms:show k_page_title /></h2>
+  <cms:show cs_text />
+  <cms:show_repeatable 'cs_images'><figure><img src="<cms:show cs_image />"><figcaption><cms:show cs_caption /></figcaption></figure></cms:show_repeatable>
+</article>
