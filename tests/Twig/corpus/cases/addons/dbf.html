@@ -1,0 +1,7 @@
+<cms:pages masterpage='products.php' page_name='karte'><cms:set pid=k_page_id 'global' /></cms:pages>
+<cms:form masterpage='products.php' mode='edit' page_id=pid method='post' anchor='0' name='dbf'>
+<cms:if k_success><cms:db_persist_form _invalidate_cache='0' /><cms:if k_success>SAVED<cms:else />FAILED <cms:show k_persist_error /></cms:if></cms:if>
+<cms:if k_error>ERR <cms:each k_error><cms:show item />;</cms:each></cms:if>
+<cms:input name='pp_price' type='bound' /><cms:input name='k_page_title' type='bound' />
+</cms:form>
+PRICE=[<cms:get_field 'pp_price' masterpage='products.php' page='karte' />]

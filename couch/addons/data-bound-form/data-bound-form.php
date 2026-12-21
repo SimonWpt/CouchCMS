@@ -277,8 +277,10 @@
                 }
                 $CTX->set( 'k_success', '' );
                 $CTX->set( 'k_error', $str_err );
+                $CTX->mark_markup( 'k_error' );
                 $CTX->set( 'k_error_count', $errors );
                 $CTX->set( 'k_persist_error', $str_err );
+                $CTX->mark_markup( 'k_persist_error' );
                 $CTX->set( 'k_persist_error_count', $errors );
 
                 // HOOK: db_xxx_savefailed

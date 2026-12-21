@@ -74,6 +74,21 @@ Unreleased - PHP 8.5 / SQLite fork (based on 2.4)
 - `cms:date` with `%` format specifiers uses the `intl` extension; the legacy locale names
   (`german`, `french`, `de_DE.UTF-8`, ...) are still understood
 
+- Templates can be written in Twig (`.twig` files in the snippets folder), next to the `<cms:...>` notation
+  and file by file; see `docs/templates-twig.md`
+  * every registered tag is available: `{% pages ... %}...{% endpages %}` for a tag with content,
+    `{{ link('news.php') }}` for one without, `cms_<name>` where Twig has the name itself
+  * `{{ ... }}` escapes for HTML, except what is HTML by its nature (richtext fields, the output of tags)
+  * a variable set with `{% set %}` is valid to the end of the request; embedded files share variables
+  * a page file becomes `<?php require_once( 'couch/cms.php' ); COUCH::render( 'pages/news.twig' );`,
+    a legacy file embeds a Twig file with `<cms:twig 'part.twig' />`, a Twig file a legacy one with `embed()`
+  * `$FUNCS->register_function()` adds PHP functions to Twig files
+  * `bin/couch template:lint` checks Twig files; the web server rules refuse to serve `.twig`
+- Conditional fields work again: the function of a field (`not_active`) was no longer read back after
+  the restriction of `unserialize()`, which ended the edit form of the admin panel with an error
+- Fixed PHP warnings in `cms:dump` with an array in scope, in `cms:get_field` / `cms:get_global` for a
+  field that does not exist, in `cms:parentfolders`, in inputs inside `cms:fieldset`, in the
+  parameter backup of an editable with a function, and for a logged-in user without a website who comments
 
 2.0 - (2016/m/d)
 ------------------

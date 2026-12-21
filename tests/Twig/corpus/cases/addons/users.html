@@ -1,0 +1,5 @@
+LOGIN=[<cms:login_link />] LOGOUT=[<cms:logout_link />]
+<cms:form method='post' anchor='0' name='login'>
+<cms:if k_success><cms:process_login />ERR=[<cms:show k_login_error />]</cms:if>
+<cms:input type='text' name='k_user_name' /><cms:input type='password' name='k_user_pwd' />
+</cms:form>

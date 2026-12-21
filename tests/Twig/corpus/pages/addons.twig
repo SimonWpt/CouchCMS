@@ -1,0 +1,30 @@
+{% template title='Addons', clonable=1 %}
+    {{ editable(name='kind', label='Art', type='dropdown', opt_values='Text=text | Video=video') }}
+    {% func _into='only_video', kind='' %}{% cms_if kind == 'video' %}show{{ cms_else() }}hide{% endcms_if %}{% endfunc %}
+    {{ editable(name='video_url', label='Video', type='text', not_active=only_video) }}
+    {% func _into='only_text', kind='' %}{% cms_if kind == 'video' %}hide{{ cms_else() }}show{% endcms_if %}{% alt_js %}return ( kind=='video' ) ? 1 : 0;{% endalt_js %}{% endfunc %}
+    {{ editable(name='text_note', label='Notiz', type='text', not_active=only_text) }}
+    {% editable name='zeile', type='row' %}
+        {{ editable(name='links', type='text', class='col-md-6') }}
+        {{ editable(name='rechts', type='text', class='col-md-6') }}
+    {% endeditable %}
+    {% mosaic name='inhalt', label='Inhalt' %}
+        {% tile name='absatz', label='Absatz' %}
+            {{ editable(name='absatz_text', label='Text', type='textarea') }}
+        {% endtile %}
+        {% tile name='zitat', label='Zitat' %}
+            {{ editable(name='zitat_text', label='Zitat', type='text') }}
+            {{ editable(name='zitat_autor', label='Autor', type='text') }}
+        {% endtile %}
+    {% endmosaic %}
+    {% globals %}
+        {% editable name='site_claim', label='Claim', type='text' %}Der Claim{% endeditable %}
+        {{ editable(name='site_footer', label='Fuss', type='textarea') }}
+    {% endglobals %}
+    {{ editable(name='datei', label='Datei', type='securefile') }}
+{% endtemplate %}
+{% if k_is_page %}PAGE {{ k_page_name }} kind={{ kind }} video={{ video_url }};
+MOSAIC=[{% show_mosaic 'inhalt' %}{{ k_tile_name }}:{% if k_tile_name == 'absatz' %}{{ absatz_text }}{% else %}{{ zitat_text }} ({{ zitat_autor }}){% endif %};{% endshow_mosaic %}]
+SECURE=[{% show_securefile 'datei' %}{{ file_name }}{% endshow_securefile %}]
+{% else %}LIST{% endif %}
+GLOBAL=[{{ get_global('site_claim') }}|{% show_globals %}{{ site_claim }}{% endshow_globals %}]

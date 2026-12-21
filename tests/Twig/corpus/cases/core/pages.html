@@ -1,0 +1,17 @@
+<cms:pages masterpage='corpus.php' orderby='page_name' order='asc' limit='2' paginate='1' stop_before='2026-12-01'>
+<cms:if k_paginated_top>TOP <cms:show k_total_records />/<cms:show k_total_pages /></cms:if>
+[<cms:show k_count />:<cms:show k_page_name />:<cms:show k_page_foldername />:<cms:date k_page_date format='Y-m-d' />:<cms:show intro />:<cms:show body />]
+<cms:if k_paginated_bottom><cms:paginator /> NEXT=<cms:show k_paginate_link_next /></cms:if>
+<cms:no_results>none</cms:no_results>
+</cms:pages>
+EMPTY=[<cms:pages masterpage='corpus.php' folder='pflanzen' custom_field='price=999'>x<cms:no_results>keine <b>Treffer</b></cms:no_results></cms:pages>]
+CUSTOM=[<cms:pages masterpage='corpus.php' custom_field='price>=15' orderby='price' order='desc' stop_before='2026-12-01'><cms:show k_page_name />=<cms:show price />;</cms:pages>]
+COUNT=[<cms:pages masterpage='corpus.php' folder='hunde' count_only='1' />]
+TAGS=[<cms:pages masterpage='corpus.php' page_name='dackel'><cms:each tags sep='|'><cms:show item />,</cms:each></cms:pages>]
+REP=[<cms:pages masterpage='corpus.php' page_name='dackel'><cms:show_repeatable 'rows'><cms:show k_count />:<cms:show label />=<cms:show amount />;</cms:show_repeatable></cms:pages>]
+REL=[<cms:pages masterpage='corpus.php' page_name='dackel'><cms:related_pages 'rel'><cms:show k_page_name />;</cms:related_pages></cms:pages>|<cms:pages masterpage='news.php' page_name='erste'><cms:reverse_related_pages 'rel' masterpage='corpus.php'><cms:show k_page_name />;</cms:reverse_related_pages></cms:pages>]
+FIELD=[<cms:get_field 'intro' masterpage='corpus.php' page='dackel' />|<cms:get_custom_field 'price' masterpage='corpus.php' page='pudel' />]
+QUERY=[<cms:query sql="SELECT page_name FROM couch_pages WHERE page_name IN ('dackel','pudel') ORDER BY page_name"><cms:show page_name />;</cms:query>]
+COMMENTS=[<cms:comments masterpage='corpus.php' order='asc'><cms:show k_comment_author />:<cms:show k_comment />;</cms:comments>]
+SEARCH=[<cms:search masterpage='corpus.php' keywords='Dackel'><cms:show k_page_name />:<cms:show k_search_title />:<cms:show k_search_excerpt />;<cms:no_results>nichts</cms:no_results></cms:search>]
+TPLS=[<cms:templates orderby='name'><cms:if k_template_name=='corpus.php' || k_template_name=='nested.php'><cms:show k_template_name />:<cms:show k_template_is_clonable />;</cms:if></cms:templates>]

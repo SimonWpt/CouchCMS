@@ -183,6 +183,8 @@
                     return $arr;
                 }
             }
+            $null = null;
+            return $null;
         }
 
         function &get_parents_by_id( $folder_id ){

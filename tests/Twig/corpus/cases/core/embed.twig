@@ -1,0 +1,6 @@
+{% set who = 'Welt' %}
+A={{ embed('corpus/core/_part.html') }}
+B={{ embed('corpus/core/_part.html', who='Du') }}
+C={{ embed('corpus/core/_part.twig') }}
+FROM=[{{ from_part }}]
+ZEBRA=[{% repeat 3 %}{{ zebra('a', 'b') }}{{ zebra('x', 'y', 'z') }}{% endrepeat %}]

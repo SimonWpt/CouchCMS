@@ -1,0 +1,14 @@
+CLOAK=[{% cms_if cloak_email('kontakt@example.org') %}cloaked{% endcms_if %}]
+GRAV=[{{ gravatar('kontakt@example.org', size=40, link_only=1)|raw }}]
+CRUMBS=[{{ breadcrumbs(separator=' / ', include_template=1) }}]
+NCRUMBS=[{{ nested_crumbs(masterpage='nested.php') }}]
+SFORM={{ search_form(msg='Suchen', processor=link('corpus.php')) }}
+AGG=[{{ aggregate(op='sum', masterpage='corpus.php', field='price') }}]
+ACOUNT=[{% set arr = ['a', 'b', 'c'] %}{{ array_count(arr) }}]
+ICON=[{{ show_icon('check') }}]
+THUMB=[{{ thumbnail('', width=10) }}]
+URL=[{% if cloak_url(link='http://example.org/x.pdf') %}cloaked{% endif %}]
+NOCACHE={{ no_cache() -}}
+DUMP=[{% set d = 'wert' %}{% if dump() %}dumped{% endif %}|{% if dump_all() %}all{% endif %}]
+LOG=[{{ log('eine Zeile', file='corpus.log') }}]
+SPAM=[{{ check_spam() }}]

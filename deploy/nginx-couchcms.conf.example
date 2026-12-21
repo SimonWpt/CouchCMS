@@ -67,11 +67,13 @@ location ^~ /couch/uploads/ {
     }
 }
 
-# 4. Data files, wherever they are -------------------------------------------------------------------
-# These two are regex locations, so here the order does matter: keep this include above the other
-# regex locations of the site. (Neither pattern ends in ".php", so the usual PHP location does not
+# 4. Data files and template sources, wherever they are ----------------------------------------------
+# These are regex locations, so here the order does matter: keep this include above the other
+# regex locations of the site. (No pattern ends in ".php", so the usual PHP location does not
 # compete with them.)
-location ~* \.(sqlite|sqlite3|db|dat|env)$ { deny all; }
+# Twig templates (*.twig) are source code. /couch/snippets/ is closed above; the rule here covers a
+# snippets folder placed elsewhere in the site (K_SNIPPETS_DIR).
+location ~* \.(sqlite|sqlite3|db|dat|env|twig)$ { deny all; }
 location ~ /\.(?!well-known/)             { deny all; }
 
 # 5. Headers -------------------------------------------------------------------------------------------

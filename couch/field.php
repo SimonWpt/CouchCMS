@@ -82,6 +82,9 @@
         var $searchable;
         var $class;
         var $not_active;
+        var $_depends_on;  // conditional fields: the fields this one looks at ..
+        var $_dependents;  // .. and the fields that look at this one
+        var $_dependent_target = ''; // .. and what to hide instead of the field itself (the function's "_target")
 
 
         var $page;
@@ -1103,6 +1106,7 @@
                 $pre .= "\n<dd>";
                 $html = $pre . $html;
 
+                $post = '';
                 if( $this->k_desc ){
                     $post = '<p class="k_instructions">'.$this->k_desc.'</p>';
                     $post .= "\n";

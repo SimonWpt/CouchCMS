@@ -1,0 +1,17 @@
+{% pages masterpage='corpus.php', orderby='page_name', order='asc', limit=2, paginate=1, stop_before='2026-12-01' %}
+{% if k_paginated_top %}TOP {{ k_total_records }}/{{ k_total_pages }}{% endif %}
+[{{ k_count }}:{{ k_page_name }}:{{ k_page_foldername }}:{{ cms_date(k_page_date, format='Y-m-d') }}:{{ intro }}:{{ body }}]
+{% if k_paginated_bottom %}{{ paginator() }} NEXT={{ k_paginate_link_next|raw }}{% endif %}
+{% no_results %}none{% endno_results %}
+{% endpages %}
+EMPTY=[{% pages masterpage='corpus.php', folder='pflanzen', custom_field='price=999' %}x{% no_results %}keine <b>Treffer</b>{% endno_results %}{% endpages %}]
+CUSTOM=[{% pages masterpage='corpus.php', custom_field='price>=15', orderby='price', order='desc', stop_before='2026-12-01' %}{{ k_page_name }}={{ price }};{% endpages %}]
+COUNT=[{{ pages(masterpage='corpus.php', folder='hunde', count_only=1) }}]
+TAGS=[{% pages masterpage='corpus.php', page_name='dackel' %}{% each tags, sep='|' %}{{ item }},{% endeach %}{% endpages %}]
+REP=[{% pages masterpage='corpus.php', page_name='dackel' %}{% show_repeatable 'rows' %}{{ k_count }}:{{ label|raw }}={{ amount }};{% endshow_repeatable %}{% endpages %}]
+REL=[{% pages masterpage='corpus.php', page_name='dackel' %}{% related_pages 'rel' %}{{ k_page_name }};{% endrelated_pages %}{% endpages %}|{% pages masterpage='news.php', page_name='erste' %}{% reverse_related_pages 'rel', masterpage='corpus.php' %}{{ k_page_name }};{% endreverse_related_pages %}{% endpages %}]
+FIELD=[{{ get_field('intro', masterpage='corpus.php', page='dackel') }}|{{ get_custom_field('price', masterpage='corpus.php', page='pudel') }}]
+QUERY=[{% query sql="SELECT page_name FROM couch_pages WHERE page_name IN ('dackel','pudel') ORDER BY page_name" %}{{ page_name }};{% endquery %}]
+COMMENTS=[{% comments masterpage='corpus.php', order='asc' %}{{ k_comment_author }}:{{ k_comment }};{% endcomments %}]
+SEARCH=[{% search masterpage='corpus.php', keywords='Dackel' %}{{ k_page_name }}:{{ k_search_title }}:{{ k_search_excerpt }};{% no_results %}nichts{% endno_results %}{% endsearch %}]
+TPLS=[{% templates orderby='name' %}{% if k_template_name == 'corpus.php' or k_template_name == 'nested.php' %}{{ k_template_name }}:{{ k_template_is_clonable }};{% endif %}{% endtemplates %}]

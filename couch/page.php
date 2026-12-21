@@ -1806,6 +1806,7 @@
             global $CTX, $DB, $FUNCS, $AUTH;
 
             $vars = array();
+            $markup = array();
             $vars['k_cms_version'] = K_COUCH_VERSION;
             $vars['k_cms_build'] = K_COUCH_BUILD;
             $vars['k_admin_link'] = K_ADMIN_URL;
@@ -1961,6 +1962,7 @@
                     foreach( $this->fields as $f ){
                         if( $f->deleted ) continue;
                         $vars[$f->name] = $f->get_data( 1 );
+                        if( $f->k_type=='richtext' || $f->k_type=='nicedit' ) $markup[] = $f->name;
                     }
                     $vars['k_publish_date'] = ''; // 'k_page_date' will be used
                     $vars['k_page_folder_id'] = ''; // 'k_page_folderid' will be used instead.
@@ -2044,6 +2046,7 @@
                     // System fields have no meaning for such pages
                     if( $f->system || $f->deleted ) continue;
                     $vars[$f->name] = $f->get_data( 1 );
+                    if( $f->k_type=='richtext' || $f->k_type=='nicedit' ) $markup[] = $f->name;
                 }
 
 
@@ -2075,5 +2078,8 @@
             $FUNCS->dispatch_event( 'alter_page_set_context', array(&$vars, &$this) );
 
             $CTX->set_all( $vars );
+
+            // fields that hold HTML are output as they are by Twig templates, everything else is escaped
+            foreach( $markup as $name ){ $CTX->mark_markup( $name ); }
         }
     }

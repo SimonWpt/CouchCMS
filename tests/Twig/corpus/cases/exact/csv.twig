@@ -1,0 +1,3 @@
+{{ content_type('text/csv') }}name;preis;intro
+{% pages masterpage='corpus.php', orderby='page_name', order='asc', stop_before='2026-12-01' %}"{{ k_page_name }}";{{ price }};"{{ intro }}"
+{% endpages %}

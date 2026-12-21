@@ -61,6 +61,7 @@
         var $admin_list_views = array();
         var $admin_page_views = array();
         var $tags = array();
+        var $twig_functions = array();
         var $udfs = array();
         var $udform_fields = array();
         var $scripts = array();
@@ -169,6 +170,11 @@
                         $param['rhs'] = ( !is_array($val) ) ? trim( (string)$val ) : $val;
                         break;
                     case K_VAL_TYPE_SPECIAL:
+                        if( $attr['value'] instanceof KTwigExpr ){ // an expression of a Twig template
+                            $val = $attr['value']->get_value();
+                            $param['rhs'] = ( !is_array($val) ) ? trim( $val ) : $val;
+                            break;
+                        }
                         $param['rhs'] = trim( $attr['value']->get_HTML() );
                         break;
                 }
@@ -3049,7 +3055,7 @@ OUT;
                     if( $AUTH->user->id != -1 ){
                         $name = $AUTH->user->title;
                         $email = $AUTH->user->email;
-                        $link = $AUTH->user->website; // not yet implemented
+                        $link = $AUTH->user->website ?? ''; // not yet implemented: the user has no such property
                         $user_id = $AUTH->user->id;
                     }
                     else{
@@ -3349,6 +3355,39 @@ OUT;
                     die("ERROR function register_tag(): handler function of Tag \"".$tagname."\" not callable");
                 }
             }
+        }
+
+        /*
+         * A PHP function for Twig templates: {{ name(value, option=1) }} or {% set x = name(value) %}.
+         * It receives the evaluated arguments and returns the result. A returned string is escaped on
+         * output like any other value, unless the function is registered as returning HTML ($is_markup).
+         */
+        function register_function( $name, $handler, $is_markup=0 ){
+            global $TAGS;
+
+            $name = trim( (string)$name );
+            if( !preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $name) ){
+                ob_end_clean();
+                die("ERROR function register_function(): \"".htmlspecialchars($name, ENT_QUOTES, 'UTF-8')."\" is not a valid function name");
+            }
+            if( !is_callable($handler) ){
+                ob_end_clean();
+                die("ERROR function register_function(): handler of function \"".$name."\" not callable");
+            }
+            if( array_key_exists($name, $this->twig_functions) ){
+                ob_end_clean();
+                die("ERROR function register_function(): Function \"".$name."\" already registered");
+            }
+            if( KTwig::is_tag($name) || in_array($name, array('embed', 'var', 'set_var'), true) || strpos($name, 'cms_')===0 ){
+                ob_end_clean();
+                die("ERROR function register_function(): \"".$name."\" is the name of a tag");
+            }
+            if( \CouchCMS\Template\Twig\EnvironmentFactory::isTwigFunction($name) ){
+                ob_end_clean();
+                die("ERROR function register_function(): \"".$name."\" is a function of Twig");
+            }
+
+            $this->twig_functions[$name] = array( 'callable'=>$handler, 'markup'=>( $is_markup==1 ) );
         }
 
         function register_udf( $fieldtype, $handler_class, $repeatable=0, $searchable=1 ){ //'searchable' or not applies only to text types (numerics are always non_searchable)
@@ -4596,7 +4635,8 @@ OUT;
             $func = $f->not_active;
             if( $func ){
                 if( is_string($func) ){
-                    $func = @unserialize( (string)base64_decode((string)$func), array('allowed_classes'=>false) );
+                    // the code of a conditional field: a tree of parser nodes, and nothing else
+                    $func = @unserialize( (string)base64_decode((string)$func), array('allowed_classes'=>array('KNode')) );
                     if( is_array($func) ){ $f->not_active = $func; }
                 }
 
@@ -4624,7 +4664,7 @@ OUT;
                                 }
                                 $func['params'] = $tmp;
 
-                                if( !$no_js && !is_array($PAGE->form_dependencies[$form_name]) ){
+                                if( !$no_js && !is_array($PAGE->form_dependencies[$form_name] ?? null) ){
                                     $PAGE->form_dependencies[$form_name]=array('control_fields'=>array(), 'dependent_fields'=>array());
                                 }
 
@@ -4725,7 +4765,8 @@ OUT;
             $func = $f->not_active;
             if( $func ){
                 if( is_string($func) ){
-                    $func = @unserialize( (string)base64_decode((string)$func), array('allowed_classes'=>false) );
+                    // the code of a conditional field: a tree of parser nodes, and nothing else
+                    $func = @unserialize( (string)base64_decode((string)$func), array('allowed_classes'=>array('KNode')) );
                     if( is_array($func) ){ $f->not_active = $func; }
                 }
 

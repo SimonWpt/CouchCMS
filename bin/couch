@@ -782,4 +782,84 @@ $addStorageOptions($app->register('export:static'))
         return $warnings === [] ? Command::SUCCESS : Command::FAILURE;
     });
 
+$app->register('template:lint')
+    ->setDescription('Check Twig templates for mistakes without running them')
+    ->setHelp(
+        'Reads the given .twig files (a folder stands for every .twig file below it) - or, without arguments, every .twig file of the snippets folder - and reports '
+        . "syntax errors, unknown tags, functions and filters, and tags that are not closed, as file:line: message.\n\n"
+        . 'The site is started the way a page request starts it, so the tags of the enabled addons and of kfunctions.php '
+        . 'are known. Nothing is rendered and nothing is written. The command always checks the site this tool belongs to '
+        . '(COUCH_CONFIG and the storage options do not apply). Exit status: 0 no findings, 1 findings, 2 the site could not be started.',
+    )
+    ->addArgument('files', InputArgument::IS_ARRAY, 'Twig files or folders: paths, or names relative to the snippets folder')
+    ->setCode(static function (InputInterface $input, OutputInterface $output) use ($rootDir, $stderr): int {
+        $err = $stderr($output);
+        $run = static function (array $names) use ($rootDir): ?array {
+            $proc = proc_open([PHP_BINARY, $rootDir . '/bin/template-lint-worker.php', ...$names], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $rootDir);
+            if (!is_resource($proc)) {
+                return null;
+            }
+            fclose($pipes[0]);
+            $out = (string) stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($proc);
+            $result = json_decode($out, true);
+
+            return is_array($result) ? $result : ['started' => false, 'output' => trim(strip_tags($out))];
+        };
+
+        // The snippets folder is known to the site only: ask it first, then turn the given paths into names.
+        $given = array_values(array_filter((array) $input->getArgument('files'), is_string(...)));
+        $names = [];
+        if ($given !== []) {
+            $probe = $run(['--probe']);
+            if ($probe === null || ($probe['started'] ?? false) !== true || !is_string($probe['root'] ?? null)) {
+                $err->writeln('<error>The site could not be started.</error> ' . (is_array($probe) && is_string($probe['output'] ?? null) ? $probe['output'] : ''));
+
+                return 2;
+            }
+            $root = (string) realpath($probe['root']);
+            foreach ($given as $file) {
+                $real = realpath($file);
+                if ($real === false && file_exists($root . '/' . $file)) {
+                    $real = realpath($root . '/' . $file); // a name relative to the snippets folder
+                }
+                if ($real !== false && $root !== '' && ($real === $root || str_starts_with($real, $root . DIRECTORY_SEPARATOR))) {
+                    $names[] = str_replace('\\', '/', (string) substr($real, strlen($root) + 1)) . (is_dir($real) ? '/' : '');
+                } else {
+                    $err->writeln(sprintf('<error>%s is not a file or folder of the snippets folder (%s).</error>', $file, $root));
+
+                    return 2;
+                }
+            }
+        }
+
+        $result = $run($names);
+        if ($result === null || ($result['started'] ?? false) !== true) {
+            $err->writeln('<error>The site could not be started.</error> ' . (is_array($result) && is_string($result['output'] ?? null) ? $result['output'] : ''));
+
+            return 2;
+        }
+
+        $findings = is_array($result['findings'] ?? null) ? $result['findings'] : [];
+        foreach ($findings as $finding) {
+            if (!is_array($finding)) {
+                continue;
+            }
+            $line = is_int($finding['line'] ?? null) && $finding['line'] > 0 ? ':' . $finding['line'] : '';
+            $output->writeln(sprintf('%s%s: %s', is_string($finding['file'] ?? null) ? $finding['file'] : '?', $line, is_string($finding['message'] ?? null) ? $finding['message'] : ''), OutputInterface::OUTPUT_RAW);
+            if (is_string($finding['hint'] ?? null) && $finding['hint'] !== '') {
+                $output->writeln('    ' . $finding['hint'], OutputInterface::OUTPUT_RAW);
+            }
+        }
+        $files = is_int($result['files'] ?? null) ? $result['files'] : 0;
+        $output->writeln($findings === []
+            ? sprintf('<info>%d file(s) checked, no findings.</info>', $files)
+            : sprintf('%d file(s) checked, %d finding(s).', $files, count($findings)));
+
+        return $findings === [] ? Command::SUCCESS : Command::FAILURE;
+    });
+
 $app->run();

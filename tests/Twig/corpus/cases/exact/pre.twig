@@ -1,0 +1,6 @@
+<pre>
+{% pages masterpage='corpus.php', orderby='page_name', order='asc', stop_before='2026-12-01' %}
+    {{ k_count }}. {{ k_page_title }}:
+        {% if price > 20 %}teuer{% else %}billig{% endif %} ({{ price }})
+{% endpages %}
+</pre>

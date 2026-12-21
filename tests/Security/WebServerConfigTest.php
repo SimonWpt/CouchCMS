@@ -58,10 +58,10 @@ final class WebServerConfigTest extends TestCase
 
         // files: by name
         $files = '#' . $this->capture('/<FilesMatch\s+"([^"]+)">/', $directives) . '#';
-        foreach ([...self::PRIVATE_FILES, '.gitignore', '.env', '.htpasswd'] as $file) {
+        foreach ([...self::PRIVATE_FILES, '.gitignore', '.env', '.htpasswd', 'news.twig', 'a.b.twig'] as $file) {
             self::assertSame(1, preg_match($files, $file), $file);
         }
-        foreach (['index.php', 'about.php', 'rector.html', 'composer.php', 'sitemap.xml', 'robots.txt'] as $public) {
+        foreach (['index.php', 'about.php', 'rector.html', 'composer.php', 'sitemap.xml', 'robots.txt', 'twig.php', 'news.twig.php', 'twig'] as $public) {
             self::assertSame(0, preg_match($files, $public), $public);
         }
 
@@ -136,6 +136,15 @@ final class WebServerConfigTest extends TestCase
                 $directives,
                 $file,
             );
+        }
+
+        // template sources are not served, wherever the site keeps its snippets
+        $data = '#' . $this->capture('#^location ~\* (\S*sqlite\S*)\s+\{ deny all; \}$#m', $directives) . '#i';
+        foreach (['/snippets/pages/news.twig', '/x.TWIG', '/content/site.sqlite', '/.env'] as $private) {
+            self::assertSame(1, preg_match($data, $private), $private);
+        }
+        foreach (['/index.php', '/twig.php', '/news.twig.php', '/assets/twig.js'] as $public) {
+            self::assertSame(0, preg_match($data, $public), $public);
         }
 
         // uploads: one final prefix location, static only

@@ -1,0 +1,20 @@
+<cms:form method='get' anchor='0' name='suche' class='f'>
+<cms:if k_success>OK name=<cms:show frm_name /> x=<cms:show frm_x /> farbe=<cms:show frm_farbe /></cms:if>
+<cms:if k_error>ERR <cms:each k_error><cms:show item />;</cms:each></cms:if>
+<cms:fieldset legend='Daten'>
+<cms:input type='text' name='name' required='1' />
+<cms:input type='text' name='x' validator='integer' />
+</cms:fieldset>
+<cms:input type='dropdown' name='farbe' opt_values='Rot=r | Blau=b' opt_selected='b' />
+<cms:input type='radio' name='art' opt_values='A=a | B=b' />
+<cms:input type='textarea' name='text' rows='2'>Vorgabe & mehr</cms:input>
+<cms:input type='submit' name='go' value='Los' />
+</cms:form>
+<cms:form method='post' anchor='0' name='fehler'>
+<cms:if k_error>ERR2 <cms:show k_error_pflicht /></cms:if>
+<cms:input type='text' name='pflicht' required='1' validator_msg='required=Bitte ausfüllen' />
+</cms:form>
+COOKIE=[<cms:set_cookie 'keks' 'lecker' /><cms:get_cookie 'keks' />|<cms:get_cookie 'nix' default='keiner' /><cms:delete_cookie 'keks' />]
+SESSION=[<cms:set_session 'wert' 'eins' /><cms:get_session 'wert' /><cms:delete_session 'wert' />|<cms:get_session 'wert' />]
+FLASH=[<cms:set_flash 'blitz' 'kurz' /><cms:get_flash 'blitz' />]
+NONCE=[<cms:strlen "<cms:create_nonce 'aktion' />" />|<cms:validate_nonce 'aktion' "<cms:create_nonce 'aktion' />" />]

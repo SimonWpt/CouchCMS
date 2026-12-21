@@ -438,6 +438,7 @@
 
     $TAGS = new KTags();
     $CTX = new KContext();
+    require_once( K_COUCH_DIR.'twig-bridge.php' ); // templates written in Twig
     $PAGE; // Current page being handled
 
     // addons to 1.3

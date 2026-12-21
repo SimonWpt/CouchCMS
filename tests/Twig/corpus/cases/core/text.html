@@ -1,0 +1,19 @@
+<cms:pages masterpage='corpus.php' page_name='dackel'>
+EXC=[<cms:excerpt count='3'><cms:show body /></cms:excerpt>]
+EXCH=[<cms:excerptHTML count='4' ignore='em'><cms:show body /></cms:excerptHTML>]
+NL=[<cms:nl2br>a
+b</cms:nl2br>]
+ENC=[<cms:html_encode><b>"x" & y</b></cms:html_encode>]
+TRIM=[<cms:trim>   mitte   </cms:trim>]
+JSON=[<cms:escape_json>Zeile "eins"
+zwei</cms:escape_json>]
+SLASH=[<cms:addslashes>it's</cms:addslashes>]
+HIDE=[<cms:hide>unsichtbar <cms:set from_hide='gesetzt' 'global' /></cms:hide><cms:show from_hide />]
+IGN=[<cms:ignore>wird nicht ausgeführt <cms:set from_ignore='doch' 'global' /></cms:ignore><cms:show from_ignore />]
+CAP=[<cms:capture into='cap'>eins <cms:show k_page_name /></cms:capture><cms:show cap />]
+CONCAT=[<cms:concat 'a' k_page_name 'c' />]
+NUM=[<cms:number_format '1234567.891' decimal_precision='2' /> <cms:number_format price />]
+LEN=[<cms:strlen k_page_title /> <cms:strlen 'äöü' />]
+SIZE=[<cms:size_format '1536' />]
+NOTEMPTY=[<cms:not_empty intro /> <cms:not_empty nix />]
+</cms:pages>

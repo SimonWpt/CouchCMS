@@ -1,0 +1,6 @@
+ARCH=[{% archives masterpage='corpus.php', type='monthly', stop_before='2026-12-01' %}{{ cms_date(k_archive_date, format='Y-m') }}:{{ k_archive_count }};{% endarchives %}]
+CAL={% calendar date='2026-02-01', masterpage='corpus.php', week_starts=1 %}
+{{ k_month_name }} {{ k_year }}
+{% weeks %}{% days %}{% if k_timeline_position == 'present' %}{{ k_day }}{% if k_count_entries %}*{% entries %}{{ k_page_name }}{% endentries %}{% endif %}{% else %}_{% endif %},{% enddays %}/
+{% endweeks %}
+{% endcalendar %}
