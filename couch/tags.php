@@ -2121,6 +2121,7 @@
                                'return_sql'=>'0',
 
                                'show_unpublished'=>'0', /* only for admins */
+                               'show_restricted'=>'0', /* '1': also what the visitor's access level does not allow (not for 'search' tag) */
                                'aggregate_by'=>'',    /* the relation field to aggregate for count */
 
                                'base_link'=>'', /* replaces the default $PAGE->link used for paginator crumb links */
@@ -2154,6 +2155,8 @@
             $fetch_pages = ( $fetch_pages==1 ) ? 1 : 0;
             $return_sql = ( $return_sql==1 || $return_sql==2 ) ? intval( $return_sql ) : 0;
             $show_unpublished = ( $show_unpublished==1 ) ? 1 : 0;
+            // show_restricted='1' is the template author's explicit choice
+            $check_access = ( !defined('K_ADMIN') && $show_restricted!=1 ) ? 1 : 0;
             $aggregate_by = trim( $aggregate_by );
             $base_link = trim( $base_link );
             $token = trim( $token );
@@ -2224,11 +2227,11 @@
                 $tpl_id = $rs[0]['id'];
                 $tpl_is_gallery = $rs[0]['gallery'];
                 $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
-                if( !defined('K_ADMIN') && (int)$rec_tpl['access_level'] > $user_level ){
+                if( $check_access && (int)$rec_tpl['access_level'] > $user_level ){
                     return;
                 }
                 $sql .= "p.template_id='" . (int)$tpl_id ."'";
-                if( !defined('K_ADMIN') ){
+                if( $check_access ){
                     $sql .= " AND p.access_level <= " . $user_level;
                 }
 
@@ -2802,7 +2805,7 @@
                 if( /*$AUTH->user->access_level < K_ACCESS_LEVEL_ADMIN ||*/ !$show_unpublished ){ // as upstream: show_unpublished='1' is the template author's explicit choice
                     $sql .= " AND NOT cp.publish_date = '0000-00-00 00:00:00'";
                 }
-                if( !defined('K_ADMIN') ){
+                if( $check_access ){
                     $user_level = isset($AUTH->user->access_level) ? (int)$AUTH->user->access_level : 0;
                     $sql .= " AND ct.access_level <= " . $user_level . " AND cp.access_level <= " . $user_level;
                 }
@@ -4027,6 +4030,7 @@ FORM;
                                'qs_param'=>'', /* custom var in querystring that denotes paginated page */
                                'base_link'=>'', /* replaces the default $PAGE->link used for paginator crumb links */
                                'ignore_active_status'=>'0',
+                               'show_restricted'=>'0', /* as in cms:pages */
                               ),
                         $params);
             extract( $attr );
@@ -4046,6 +4050,7 @@ FORM;
             if( $variation==1 ) $extended_info = 1; // always 1 with 'menu'
             $ignore_show_in_menu = ( $ignore_show_in_menu==1 ) ? 1 : 0;
             $ignore_active_status = ( $ignore_active_status==1 ) ? 1 : 0; // show unpublished pages or not
+            $show_restricted = ( $show_restricted==1 ) ? 1 : 0;
             $include_custom_fields = ( $variation ) ? 0 : ( ( $include_custom_fields==1 ) ? 1 : 0 );
             $paginate = ( $variation ) ? 0 : ( ( $paginate==1 ) ? 1 : 0 );
             if( $paginate ) $extended_info = 0;
@@ -4060,7 +4065,7 @@ FORM;
             // see if masterpage exists
             if( $masterpage=='' ){
                 if( !$PAGE->tpl_nested_pages ){ return; }
-                $tree = &$FUNCS->get_nested_pages( $PAGE->tpl_id, $PAGE->tpl_name, $PAGE->tpl_access_level, $orderby, $order );
+                $tree = &$FUNCS->get_nested_pages( $PAGE->tpl_id, $PAGE->tpl_name, $PAGE->tpl_access_level, $orderby, $order, 0, $show_restricted );
                 $tpl_name = $PAGE->tpl_name;
             }
             else{
@@ -4072,7 +4077,7 @@ FORM;
                 $tpl_access_level = $rs[0]['access_level'];
 
                 // get the tree of nested pages
-                $tree = &$FUNCS->get_nested_pages( $tpl_id, $tpl_name, $tpl_access_level, $orderby, $order );
+                $tree = &$FUNCS->get_nested_pages( $tpl_id, $tpl_name, $tpl_access_level, $orderby, $order, 0, $show_restricted );
             }
 
             // mark the active trail in the tree.. also creates the crumbs.
@@ -4378,6 +4383,7 @@ FORM;
                               'order'=>'',
                               'include_custom_fields'=>'0',
                               'skip_child'=>'1',
+                              'show_restricted'=>'0', /* as in cms:pages */
                               ),
                         $params)
                    );
@@ -4392,12 +4398,13 @@ FORM;
             if( $order!='desc' && $order!='asc' ) $order = 'asc';
             $include_custom_fields = ( $include_custom_fields==1 ) ? 1 : 0;
             $skip_child = ( $skip_child==0 ) ? 0 : 1;
+            $show_restricted = ( $show_restricted==1 ) ? 1 : 0;
 
             // see if masterpage exists
             $masterpage = trim( $masterpage );
             if( $masterpage=='' ){
                 if( !$PAGE->tpl_nested_pages ){ return; }
-                $tree = &$FUNCS->get_nested_pages( $PAGE->tpl_id, $PAGE->tpl_name, $PAGE->tpl_access_level, $orderby, $order );
+                $tree = &$FUNCS->get_nested_pages( $PAGE->tpl_id, $PAGE->tpl_name, $PAGE->tpl_access_level, $orderby, $order, 0, $show_restricted );
             }
             else{
                 $rs = $DB->select( K_TBL_TEMPLATES, array('*'), "name='" . $DB->sanitize( $masterpage ). "'" );
@@ -4408,7 +4415,7 @@ FORM;
                 $tpl_access_level = $rs[0]['access_level'];
 
                 // get the tree of nested pages
-                $tree = &$FUNCS->get_nested_pages( $tpl_id, $tpl_name, $tpl_access_level, $orderby, $order );
+                $tree = &$FUNCS->get_nested_pages( $tpl_id, $tpl_name, $tpl_access_level, $orderby, $order, 0, $show_restricted );
             }
 
             $arr = $tree->get_parents( $page_name );
