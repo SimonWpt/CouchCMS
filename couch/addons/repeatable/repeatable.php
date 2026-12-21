@@ -211,7 +211,7 @@
                         // .. set each cell's value in the row as a simple variable..
                         for( $y=0; $y<count($cells); $y++ ){
                             $c = &$cells[$y];
-                            $c->store_data_from_saved( $data[$x+$offset][$c->name] );
+                            $c->store_data_from_saved( $data[$x+$offset][$c->name] ?? '' ); // (rows saved before the column existed lack it)
                             $CTX->set( $c->name, $c->get_data( 1 ) );
                             if( $c->k_type=='richtext' || $c->k_type=='nicedit' ) $CTX->mark_markup( $c->name );
                             unset( $c );
@@ -345,7 +345,7 @@
                                     // move data into cells
                                     for( $y=0; $y<count($this->cells); $y++ ){
                                         $c = &$this->cells[$y];
-                                        $c->store_data_from_saved( $data[$row_id][$c->name] );
+                                        $c->store_data_from_saved( $data[$row_id][$c->name] ?? '' ); // (rows saved before the column existed lack it)
                                         $c->err_msg = '';
 
                                         if( $row_id==0 ){

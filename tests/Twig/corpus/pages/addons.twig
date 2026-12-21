@@ -13,13 +13,12 @@
             {{ editable(name='absatz_text', label='Text', type='textarea') }}
         {% endtile %}
         {% tile name='zitat', label='Zitat' %}
-            {{ editable(name='zitat_text', label='Zitat', type='text') }}
-            {{ editable(name='zitat_autor', label='Autor', type='text') }}
+            {{ embed('corpus-pages/defs-zitat.twig') }}
         {% endtile %}
     {% endmosaic %}
     {% globals %}
         {% editable name='site_claim', label='Claim', type='text' %}Der Claim{% endeditable %}
-        {{ editable(name='site_footer', label='Fuss', type='textarea') }}
+        {{ embed('corpus-pages/defs-footer.twig') }}
     {% endglobals %}
     {{ editable(name='datei', label='Datei', type='securefile') }}
 {% endtemplate %}

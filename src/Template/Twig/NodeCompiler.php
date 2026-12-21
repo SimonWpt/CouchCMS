@@ -55,7 +55,7 @@ final class NodeCompiler
         $c->raw('], [');
 
         if ($tag instanceof TagNode) {
-            foreach (TagTree::children($tag->getNode('body')) as $child) {
+            foreach (TagTree::children($tag->getNode('body'), true) as $child) {
                 if (is_array($child)) {
                     $text = self::plainText($child);
                     if (count($child) === 1 && $child[0] instanceof PartNode) {
@@ -67,7 +67,8 @@ final class NodeCompiler
                         foreach ($child as $node) {
                             $c->subcompile($node);
                         }
-                        $c->write("yield '';\n")->outdent()->write('})');
+                        // (cms:tile and cms:globals run the children called "embed" to collect the fields they define)
+                        $c->write("yield '';\n")->outdent()->write(count($child) === 1 && TagTree::isEmbed($child[0]) ? "}, 'embed')" : '})');
                     }
                 } else {
                     self::tag($c, $child);

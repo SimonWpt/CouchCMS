@@ -29,6 +29,21 @@ final class CouchExtension extends AbstractExtension
         private readonly array $functions,
     ) {}
 
+    /**
+     * The time behind which a compiled template is out of date: the newest file of the compile-time side
+     * (this directory), not of this class only. A change in how a tag is compiled has to reach the templates
+     * that are cached already.
+     */
+    public function getLastModified(): int
+    {
+        $newest = parent::getLastModified();
+        foreach (glob(__DIR__ . '/*.php') ?: [] as $file) {
+            $newest = max($newest, (int) filemtime($file));
+        }
+
+        return $newest;
+    }
+
     /** The Couch tag a name in a template stands for, or null. */
     public function tagName(string $name): ?string
     {

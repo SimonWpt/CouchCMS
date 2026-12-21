@@ -1823,7 +1823,7 @@
                     // is routable? (i.e. has custom routes)
                     $val['has_custom_routes'] = 0;
                     $custom_params = array();
-                    if( strlen($val['custom_params']) ){
+                    if( strlen((string)$val['custom_params']) ){ // (NULL in templates migrated from MySQL)
                         $custom_params = $FUNCS->unserialize($val['custom_params']);
                         if( is_array($custom_params) && $custom_params['routable'] ){
                             $val['has_custom_routes'] = 1;

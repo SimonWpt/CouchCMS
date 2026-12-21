@@ -982,7 +982,7 @@
 
             $arr_vars['k_nestedpage_link'] = K_SITE_URL . $this->get_link();
             $arr_vars['k_menu_link'] = ( $this->is_pointer && !$this->masquerades ) ? $this->pointer_link : $arr_vars['k_nestedpage_link'];
-            $title = trim( $this->menu_text );
+            $title = trim( (string)$this->menu_text ); // (NULL in pages saved before the menu text existed)
             if( !$title ) $title = $this->title;
             $arr_vars['k_menu_title'] = $title;
 

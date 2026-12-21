@@ -325,6 +325,7 @@
 
             $CTX->set( 'k_mosaic_field_dynamic_insertion', $dynamic_insertion );
 
+            $html = '';
             if( is_array($content) ){
                 foreach( $content as $child ){
                     $html .= $child->get_HTML();
